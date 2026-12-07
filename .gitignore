@@ -7,8 +7,9 @@ env/
 venv/
 .env
 .venv/
-__pycache__/
-.env
+data/
+*.db
+*.db-*
 quests/*.json
 !quests/*.json.example
 quest-bot/

@@ -8,3 +8,7 @@ venv/
 .env
 .venv
 console_bot.py
+data/
+*.db
+*.db-*
+tests/
