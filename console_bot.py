@@ -1,88 +1,61 @@
-"""Interactive CLI runner powered by QuestEngine with persistence and rollbacks."""
+"""Interactive CLI runner powered by QuestEngine with auto-chapter rollback on fail and wrapped options."""
 
 from __future__ import annotations
 
 import os
+import textwrap
 from quest_engine import QuestEngine, SceneView
 
 CONSOLE_USER_ID = "console_local"
 
 
-def _print_scene(view: SceneView, engine: QuestEngine) -> None:
-    print("\n" + "=" * 52)
-    print(f"[{view.chapter_title}] (сцена: {view.scene_id})")
+def _print_scene(view: SceneView) -> None:
+    print("\n" + "=" * 56)
+    print(f"ГЛАВА: {view.chapter_title}  |  СЦЕНА: {view.scene_id}")
+    print("-" * 56)
     print(view.text)
-    print("-" * 52)
+    print("-" * 56)
     for disp_idx, (_, btn_text) in enumerate(view.options, 1):
-        print(f"[{disp_idx}] {btn_text}")
-    print("\nКоманды: [b] назад | [c] главы | [e] концовки | [s] статус/флаги | [r] заново | [q] выход")
+        wrapped = textwrap.fill(btn_text, width=50, subsequent_indent="      ")
+        print(f"  [{disp_idx}] {wrapped}")
+    if view.can_return_to_fail:
+        print(f"  [f] Вернуться к месту провала ({view.fail_scene_id})")
+    print("-" * 56)
+    print("Команды: [b] шаг назад | [c] менеджер глав | [e] концовки | [s] статус | [r] заново | [q] выход")
 
     if view.is_ending_scene and view.total_endings > 0:
-        print(f"🏆 Концовки: {view.unlocked_count}/{view.total_endings} ({view.ending_title})")
+        print(f"Концовки: {view.unlocked_count}/{view.total_endings} ({view.ending_title})")
 
 
 def _handle_chapters_cli(engine: QuestEngine, quest_id: str) -> None:
     chapters = engine.get_chapters_overview(CONSOLE_USER_ID, quest_id)
-    print("\n📚 Доступные главы:")
-    unlocked = [ch for ch in chapters if ch["unlocked"]]
+    print("\n" + "-" * 56)
+    print("МЕНЕДЖЕР ГЛАВ (доступен только откат назад)")
+    print("-" * 56)
+    available = [ch for ch in chapters if ch["can_rollback"]]
     for idx, ch in enumerate(chapters, 1):
-        if ch["unlocked"]:
-            cur = " <- текущая" if ch["is_current"] else ""
-            print(f"[{idx}] ✅ {ch['title']} (вход: {ch['entry_scene']} | флаги: {ch['flags_summary']}){cur}")
+        if ch["can_rollback"]:
+            cur = " [ТЕКУЩАЯ]" if ch["is_current"] else ""
+            print(f"[{idx}] {ch['title']}{cur}")
+            print(f"    вход: {ch['entry_scene']} | выборов: {ch['choices_count']} | флаги: {ch['flags_summary']}")
         else:
-            print(f"[{idx}] 🔒 {ch['title']} (ещё не открыта)")
-    if not unlocked:
+            print(f"[{idx}] {ch['title']} (недоступна)")
+    if not available:
         return
     raw = input("Введи номер главы для отката (или Enter чтобы отменить): ").strip()
     if not raw:
         return
     try:
         num = int(raw) - 1
-        if 0 <= num < len(chapters) and chapters[num]["unlocked"]:
+        if 0 <= num < len(chapters):
             res = engine.rollback_to_chapter(CONSOLE_USER_ID, chapters[num]["id"], quest_id)
-            print(f"\n{res.message}\nФлаги: {res.restored_flags_summary}")
+            print(f"\n{res.message}")
+            if res.success:
+                print(f"Флаги: {res.restored_flags_summary}")
         else:
-            print("Глава недоступна.")
+            print("Глава не найдена.")
     except ValueError:
         print("Неверный ввод.")
-
-
-def _handle_death_menu_cli(engine: QuestEngine, quest_id: str, can_step_back: bool) -> bool:
-    """Returns True to continue playing, False to quit."""
-    while True:
-        print("\nДействия после гибели:")
-        if can_step_back:
-            print("[1] 🔙 На место смерти (шаг назад)")
-        print("[2] 📖 В начало текущей главы")
-        print("[3] 📚 Выбрать главу")
-        print("[4] 🏆 Посмотреть концовки")
-        print("[5] 🔄 Начать сначала")
-        print("[0] Выход")
-        ans = input("Выбор: ").strip()
-        if ans == "1" and can_step_back:
-            res = engine.rollback_to_death(CONSOLE_USER_ID, quest_id)
-            print(f"\n{res.message} | Флаги: {res.restored_flags_summary}")
-            return True
-        if ans == "2":
-            res = engine.rollback_to_current_chapter(CONSOLE_USER_ID, quest_id)
-            print(f"\n{res.message} | Флаги: {res.restored_flags_summary}")
-            return True
-        if ans == "3":
-            _handle_chapters_cli(engine, quest_id)
-            view = engine.get_current_view(CONSOLE_USER_ID, quest_id)
-            if view and not view.is_finished:
-                return True
-        elif ans == "4":
-            info = engine.get_endings_overview(CONSOLE_USER_ID, quest_id)
-            if info:
-                print(f"\n🏆 Концовки: {info['unlocked_count']}/{info['total_endings']} ({info['percent']}%)")
-                for item in info["unlocked_items"]:
-                    print(f"  ✅ {item['title']}")
-        elif ans == "5":
-            engine.restart_quest(CONSOLE_USER_ID, quest_id, keep_chapters=True)
-            return True
-        elif ans == "0":
-            return False
 
 
 def play_console() -> None:
@@ -119,25 +92,21 @@ def play_console() -> None:
             if ans in {"y", "yes", "д", "да", ""}:
                 engine.start_quest(CONSOLE_USER_ID, quest_id, preserve_progress=True)
             else:
-                engine.restart_quest(CONSOLE_USER_ID, quest_id, keep_chapters=True)
+                engine.restart_quest(CONSOLE_USER_ID, quest_id, keep_chapters=False)
         else:
             engine.start_quest(CONSOLE_USER_ID, quest_id, preserve_progress=False)
 
         qdef = engine.quests[quest_id]
-        print("\n" + "=" * 52)
+        print("\n" + "=" * 56)
         print(qdef.data.get("initial_message", "Welcome to the game!"))
-        print("=" * 52)
+        print("=" * 56)
 
         while True:
             view = engine.get_current_view(CONSOLE_USER_ID, quest_id)
             if not view:
                 break
-            if view.is_finished:
-                if not _handle_death_menu_cli(engine, quest_id, view.can_step_back):
-                    break
-                continue
 
-            _print_scene(view, engine)
+            _print_scene(view)
             if not view.options and not view.missing_scene:
                 print("\nНет вариантов ответа. Игра окончена.")
                 break
@@ -146,6 +115,10 @@ def play_console() -> None:
             low = cmd.lower()
             if low == "q":
                 break
+            if low == "f":
+                res = engine.rollback_to_fail(CONSOLE_USER_ID, quest_id)
+                print(f"\n{res.message}" + (f" | Флаги: {res.restored_flags_summary}" if res.success else ""))
+                continue
             if low == "b":
                 res = engine.rollback_to_death(CONSOLE_USER_ID, quest_id)
                 print(f"\n{res.message}" + (f" | Флаги: {res.restored_flags_summary}" if res.success else ""))
@@ -156,20 +129,23 @@ def play_console() -> None:
             if low == "e":
                 info = engine.get_endings_overview(CONSOLE_USER_ID, quest_id)
                 if info:
-                    print(f"\n🏆 Концовки: {info['unlocked_count']}/{info['total_endings']} ({info['percent']}%)")
-                    for item in info["unlocked_items"]:
-                        print(f"  ✅ {item['title']}")
+                    print(f"\nКонцовки: {info['unlocked_count']}/{info['total_endings']} ({info['percent']}%)")
+                    for idx, item in enumerate(info["unlocked_items"], 1):
+                        tag = "[Победа] " if item.get("is_victory") else ""
+                        print(f"  {idx}. {tag}{item['title']}")
                 continue
             if low == "s":
                 st = engine.get_status_summary(CONSOLE_USER_ID, quest_id)
                 if st:
-                    print(f"\nГлава: {st['chapter_title']} | Сцена: {st['scene_id']}")
+                    print("\n" + "-" * 56)
+                    print(f"Глава: {st['chapter_title']} | Сцена: {st['scene_id']}")
                     print(f"Флаги: {st['flags_summary']}")
                     for item in st["recent_choices"]:
                         print(f"  • [{item['scene']}] {item['choice']}")
+                    print("-" * 56)
                 continue
             if low == "r":
-                engine.restart_quest(CONSOLE_USER_ID, quest_id, keep_chapters=True)
+                engine.restart_quest(CONSOLE_USER_ID, quest_id, keep_chapters=False)
                 continue
 
             try:
@@ -186,14 +162,20 @@ def play_console() -> None:
             for msg in res.messages:
                 print(f"\n>>> {msg}")
             if res.chapter_changed and res.new_chapter_title:
-                print(f"\n📖 Новая глава: {res.new_chapter_title}")
+                print("\n" + "-" * 56)
+                print(f"НОВАЯ ГЛАВА: {res.new_chapter_title}")
+                print("-" * 56)
             if res.ending_triggered:
-                print(f"\n💀 {res.ending_text}")
+                print("\n" + "=" * 56)
+                print("КОНЕЦ ВЕТКИ")
+                print("-" * 56)
+                print(res.ending_text)
                 if res.sticker:
                     print(f"[Sticker: {res.sticker}]")
-                print(f"🏆 Концовки: {res.unlocked_count}/{res.total_endings}")
-                if not _handle_death_menu_cli(engine, quest_id, res.can_step_back):
-                    break
+                print(f"Концовки: {res.unlocked_count}/{res.total_endings}")
+                if res.auto_rolled_back_to_chapter:
+                    print(f"Автооткат в начало главы: {res.died_in_chapter_title} (нажми [f], чтобы вернуться к провалу)")
+                print("=" * 56)
     finally:
         engine.close()
 

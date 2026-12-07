@@ -479,6 +479,8 @@ class SceneView:
     total_endings: int = 0
     is_finished: bool = False
     can_step_back: bool = False
+    can_return_to_fail: bool = False
+    fail_scene_id: str = ""
     missing_scene: bool = False
 
 
@@ -500,7 +502,10 @@ class ChoiceResult:
     new_chapter_title: str = ""
     died_in_chapter_id: str = ""
     died_in_chapter_title: str = ""
+    auto_rolled_back_to_chapter: bool = False
     can_step_back: bool = False
+    can_return_to_fail: bool = False
+    fail_scene_id: str = ""
     scene_view: SceneView | None = None
 
 
@@ -578,12 +583,21 @@ class QuestEngine:
             "last_ending": None,
         }
 
+    @staticmethod
+    def _hydrate_state(state: dict[str, Any], initial_state: dict[str, Any]) -> dict[str, Any]:
+        for key, default_val in initial_state.items():
+            if key not in state:
+                state[key] = copy.deepcopy(default_val)
+        return state
+
     def _ensure_record(self, user_id: str | int, quest_id: str) -> tuple[QuestDefinition, dict[str, Any]]:
         qdef = self.quests[quest_id]
         rec = self.store.load_progress(str(user_id), quest_id)
         if not rec:
             rec = self._new_record(qdef)
             self.store.save_progress(str(user_id), quest_id, rec)
+        else:
+            self._hydrate_state(rec["state"], qdef.data.get("initial_state", {}))
         return qdef, rec
 
     def _record_ending_in_mem(
@@ -622,6 +636,7 @@ class QuestEngine:
             rec["step_history"]
             or rec["choice_history"]
             or rec["is_finished"]
+            or rec.get("last_ending")
             or rec["state"].get("scene") != init_scene
             or len(rec["chapter_snapshots"]) > 1
         )
@@ -641,12 +656,12 @@ class QuestEngine:
         rec = self._new_record(
             qdef,
             existing_endings=existing["unlocked_endings"] if existing else None,
-            existing_chapters=existing["chapter_snapshots"] if existing else None,
+            existing_chapters=None,
         )
         self.store.save_progress(uid, quest_id, rec)
         return self.get_current_view(uid, quest_id)
 
-    def restart_quest(self, user_id: str | int, quest_id: str | None = None, keep_chapters: bool = True) -> SceneView | None:
+    def restart_quest(self, user_id: str | int, quest_id: str | None = None, keep_chapters: bool = False) -> SceneView | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -673,6 +688,13 @@ class QuestEngine:
         scene_id = str(state.get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
         scenes = qdef.data.get("scenes", {})
         ch = qdef.chapter_for_scene(scene_id)
+        fail_rec = rec.get("last_ending")
+        can_fail_return = bool(
+            isinstance(fail_rec, dict)
+            and fail_rec.get("scene_id")
+            and fail_rec.get("chapter_id") == ch["id"]
+        )
+        fail_scene_id = str(fail_rec.get("scene_id", "")) if can_fail_return else ""
 
         if scene_id not in scenes:
             return SceneView(
@@ -685,6 +707,8 @@ class QuestEngine:
                 options=[],
                 missing_scene=True,
                 can_step_back=bool(rec["step_history"]),
+                can_return_to_fail=can_fail_return,
+                fail_scene_id=fail_scene_id,
                 unlocked_count=len(rec["unlocked_endings"]),
                 total_endings=qdef.total_endings,
                 is_finished=rec["is_finished"],
@@ -725,6 +749,8 @@ class QuestEngine:
             total_endings=qdef.total_endings,
             is_finished=rec["is_finished"],
             can_step_back=bool(rec["step_history"]),
+            can_return_to_fail=can_fail_return,
+            fail_scene_id=fail_scene_id,
         )
 
     def choose_option(self, user_id: str | int, scene_id: str, opt_idx: int, quest_id: str | None = None) -> ChoiceResult:
@@ -831,17 +857,44 @@ class QuestEngine:
                     etitle,
                     is_victory=bool(matched_block.get("is_victory", False)),
                 )
-            rec["is_finished"] = True
-            rec["last_ending"] = {
-                "id": eid,
-                "title": etitle,
+
+            # Save exact pre-death checkpoint so user can return to the fail scene
+            pre_fail_steps = list(rec["step_history"])
+            if pre_fail_steps:
+                pre_fail_steps.pop()
+            fail_record = {
+                "scene_id": scene_id,
+                "chapter_id": prev_ch["id"],
+                "chapter_title": prev_ch["title"],
+                "state": pre_state_encoded,
+                "choices": pre_choices,
+                "step_history": pre_fail_steps,
+                "ending_id": eid,
+                "ending_title": etitle,
                 "text": ending_text,
                 "sticker": sticker,
-                "died_at_scene": scene_id,
-                "died_in_chapter": prev_ch["id"],
-                "died_in_chapter_title": prev_ch["title"],
             }
+
+            # Automatically roll back to the start of the chapter where the player failed
+            ch_snap = rec["chapter_snapshots"].get(prev_ch["id"])
+            auto_rolled = False
+            if ch_snap:
+                rec["state"] = self._hydrate_state(
+                    decode_state(copy.deepcopy(ch_snap["state"])),
+                    qdef.data.get("initial_state", {}),
+                )
+                rec["state"]["scene"] = ch_snap["entry_scene"]
+                rec["choice_history"] = list(ch_snap.get("choices", []))
+                rec["step_history"] = list(ch_snap.get("step_history", []))
+                rec["is_finished"] = False
+                rec["last_ending"] = fail_record
+                auto_rolled = True
+            else:
+                rec["is_finished"] = True
+                rec["last_ending"] = fail_record
+
             self.store.save_progress(uid, qid, rec)
+            view = self.get_current_view(uid, qid)
             return ChoiceResult(
                 valid=True,
                 messages=messages,
@@ -855,16 +908,21 @@ class QuestEngine:
                 total_endings=qdef.total_endings,
                 died_in_chapter_id=prev_ch["id"],
                 died_in_chapter_title=prev_ch["title"],
+                auto_rolled_back_to_chapter=auto_rolled,
                 can_step_back=bool(rec["step_history"]),
+                can_return_to_fail=True,
+                fail_scene_id=scene_id,
+                scene_view=view,
             )
 
         if "next" in matched_block:
             next_scene = str(matched_block["next"])
             state["scene"] = next_scene
-            # If restarting via epilogue back to start scene, clear run finish state cleanly
-            if scene_id == "epilogue" and next_scene == qdef.data.get("initial_state", {}).get("scene", "scene_1"):
+            init_scene = qdef.data.get("initial_state", {}).get("scene", "scene_1")
+            if scene_id == "epilogue" and next_scene == init_scene:
                 rec["choice_history"] = []
                 rec["step_history"] = []
+                rec["chapter_snapshots"] = {}
             rec["is_finished"] = False
             rec["last_ending"] = None
 
@@ -894,22 +952,59 @@ class QuestEngine:
                 scene_view=view,
             )
 
+        rec["last_ending"] = None
         self.store.save_progress(uid, qid, rec)
         return ChoiceResult(valid=True, messages=messages, scene_view=self.get_current_view(uid, qid), can_step_back=bool(rec["step_history"]))
 
-    def rollback_to_death(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
-        """Rolls back one step right before the fatal (or last) choice."""
+    def rollback_to_fail(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
+        """Restores exact scene and state right before the last fail choice."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
             return RollbackResult(success=False, message="Квест не найден.")
 
         qdef, rec = self._ensure_record(uid, qid)
+        fail_rec = rec.get("last_ending")
+        if not isinstance(fail_rec, dict) or not fail_rec.get("scene_id"):
+            return RollbackResult(success=False, message="Сохранённое место провала недоступно.")
+
+        cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        cur_ch = qdef.chapter_for_scene(cur_scene)
+        if fail_rec.get("chapter_id") != cur_ch["id"]:
+            return RollbackResult(success=False, message="Нельзя вернуться к провалу из другой главы.")
+
+        rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(fail_rec["state"])), qdef.data.get("initial_state", {}))
+        rec["state"]["scene"] = fail_rec["scene_id"]
+        rec["choice_history"] = list(fail_rec.get("choices", []))
+        rec["step_history"] = list(fail_rec.get("step_history", []))
+        rec["is_finished"] = False
+        rec["last_ending"] = None
+        self.store.save_progress(uid, qid, rec)
+
+        view = self.get_current_view(uid, qid)
+        flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
+        return RollbackResult(
+            success=True,
+            message=f"Возврат к месту провала (сцена: {fail_rec['scene_id']}).",
+            restored_flags_summary=flags_txt,
+            scene_view=view,
+        )
+
+    def rollback_to_death(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
+        """Rolls back one step right before the last choice (or fail checkpoint if active)."""
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return RollbackResult(success=False, message="Квест не найден.")
+
+        qdef, rec = self._ensure_record(uid, qid)
+        if rec.get("last_ending"):
+            return self.rollback_to_fail(uid, qid)
         if not rec["step_history"]:
-            return RollbackResult(success=False, message="Нет сохранённого шага для отката — используй откат к главе или /start.")
+            return RollbackResult(success=False, message="Нет сохранённого шага для отката — используй менеджер глав или /start.")
 
         snap = rec["step_history"].pop()
-        rec["state"] = decode_state(snap["state"])
+        rec["state"] = self._hydrate_state(decode_state(snap["state"]), qdef.data.get("initial_state", {}))
         rec["choice_history"] = list(snap.get("choices", []))
         rec["is_finished"] = False
         rec["last_ending"] = None
@@ -919,27 +1014,38 @@ class QuestEngine:
         flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
         return RollbackResult(
             success=True,
-            message=f"🔙 Откат на шаг назад (сцена перед смертью: {snap['scene_id']}).",
+            message=f"Откат на шаг назад (сцена: {snap['scene_id']}).",
             restored_flags_summary=flags_txt,
             scene_view=view,
         )
 
     def rollback_to_chapter(self, user_id: str | int, chapter_id: str, quest_id: str | None = None) -> RollbackResult:
-        """Restores state, choices, and flags saved when entering the chosen chapter."""
+        """Restores state, choices, and flags at entry of target chapter (rollback only, forward disallowed)."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
             return RollbackResult(success=False, message="Квест не найден.")
 
         qdef, rec = self._ensure_record(uid, qid)
+        target_ch = next((c for c in qdef.chapters if c["id"] == chapter_id), None)
         snap = rec["chapter_snapshots"].get(chapter_id)
-        if not snap:
+        if not target_ch or not snap:
             return RollbackResult(success=False, message="Эта глава ещё не открыта в твоих сохранениях.")
 
-        rec["state"] = decode_state(copy.deepcopy(snap["state"]))
+        cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        cur_ch = qdef.chapter_for_scene(cur_scene)
+        if target_ch["order"] > cur_ch["order"]:
+            return RollbackResult(success=False, message="Нельзя перепрыгнуть вперёд по главам — доступен только откат назад.")
+
+        rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(snap["state"])), qdef.data.get("initial_state", {}))
         rec["state"]["scene"] = snap["entry_scene"]
         rec["choice_history"] = list(snap.get("choices", []))
         rec["step_history"] = list(snap.get("step_history", []))
+        # Prune any chapters strictly after target_ch so player cannot jump forward again
+        rec["chapter_snapshots"] = {
+            cid: s for cid, s in rec["chapter_snapshots"].items()
+            if s.get("chapter_order", 0) <= target_ch["order"]
+        }
         rec["is_finished"] = False
         rec["last_ending"] = None
         self.store.save_progress(uid, qid, rec)
@@ -948,28 +1054,25 @@ class QuestEngine:
         flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
         return RollbackResult(
             success=True,
-            message=f"📖 Откат к главе «{snap['title']}» (точка входа: {snap['entry_scene']}).",
+            message=f"Откат к главе «{snap['title']}» (точка входа: {snap['entry_scene']}).",
             restored_flags_summary=flags_txt,
             scene_view=view,
         )
 
     def rollback_to_current_chapter(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
-        """Rolls back to the start of the chapter where the player died or is currently playing."""
+        """Rolls back to the start of the chapter where the player is currently playing."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
             return RollbackResult(success=False, message="Квест не найден.")
 
         qdef, rec = self._ensure_record(uid, qid)
-        if rec.get("last_ending") and rec["last_ending"].get("died_in_chapter"):
-            ch_id = rec["last_ending"]["died_in_chapter"]
-        else:
-            scene_id = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
-            ch_id = qdef.chapter_for_scene(scene_id)["id"]
+        scene_id = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        ch_id = qdef.chapter_for_scene(scene_id)["id"]
         return self.rollback_to_chapter(uid, ch_id, qid)
 
     def get_chapters_overview(self, user_id: str | int, quest_id: str | None = None) -> list[dict[str, Any]]:
-        """Returns chronological chapters with unlock state and saved flags/choices."""
+        """Returns chronological chapters; only current and earlier unlocked chapters allow rollback."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -977,11 +1080,7 @@ class QuestEngine:
 
         qdef, rec = self._ensure_record(uid, qid)
         cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
-        cur_ch_id = (
-            rec["last_ending"]["died_in_chapter"]
-            if (rec.get("is_finished") and rec.get("last_ending"))
-            else qdef.chapter_for_scene(cur_scene)["id"]
-        )
+        cur_ch = qdef.chapter_for_scene(cur_scene)
 
         items: list[dict[str, Any]] = []
         for ch in qdef.chapters:
@@ -990,12 +1089,14 @@ class QuestEngine:
             if snap:
                 snap_state = decode_state(snap["state"])
                 flags_summary = summarize_flags(snap_state, qdef.data.get("initial_state"))
+            can_rollback = (snap is not None) and (ch["order"] <= cur_ch["order"])
             items.append(
                 {
                     "id": ch["id"],
                     "title": ch["title"],
                     "unlocked": snap is not None,
-                    "is_current": ch["id"] == cur_ch_id,
+                    "can_rollback": can_rollback,
+                    "is_current": ch["id"] == cur_ch["id"],
                     "entry_scene": snap["entry_scene"] if snap else ch["start_scene"],
                     "flags_summary": flags_summary,
                     "choices_count": len(snap.get("choices", [])) if snap else 0,

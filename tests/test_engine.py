@@ -57,17 +57,22 @@ class QuestEngineTestSuite(unittest.TestCase):
 
         res5 = self.engine.choose_option(uid, "scene_1", 0, "quest")
         self.assertTrue(res5.ending_triggered)
+        self.assertTrue(res5.auto_rolled_back_to_chapter)
         self.assertEqual(res5.ending_id, "end_01")
         self.assertEqual(res5.unlocked_count, 1)
+        # Immediately auto-rolled back to chapter 1 start with snooze_count reset to 0, while fail return is offered
+        self.assertEqual(res5.scene_view.scene_id, "scene_1")
+        self.assertTrue(res5.scene_view.can_return_to_fail)
+        self.assertEqual(self.engine.get_status_summary(uid, "quest")["flags_summary"], "стартовые")
 
-        rb = self.engine.rollback_to_death(uid, "quest")
+        rb = self.engine.rollback_to_fail(uid, "quest")
         self.assertTrue(rb.success)
         self.assertEqual(rb.scene_view.scene_id, "scene_1")
         st = self.engine.get_status_summary(uid, "quest")
         self.assertIn("snooze_count=4", st["flags_summary"])
         self.assertEqual(st["unlocked_endings"], 1)
 
-    def test_full_run_rollbacks_chapters_flags_and_restart_persistence(self) -> None:
+    def test_full_run_auto_chapter_rollback_no_forward_jump_and_restart_persistence(self) -> None:
         uid = 4242
         self.engine.start_quest(uid, "quest", preserve_progress=False)
 
@@ -99,21 +104,33 @@ class QuestEngineTestSuite(unittest.TestCase):
         self.assertEqual(self.engine.choose_option(uid, "door", 0).scene_view.scene_id, "exam")
         r_dead = self.engine.choose_option(uid, "exam", 1)
         self.assertTrue(r_dead.ending_triggered)
+        self.assertTrue(r_dead.auto_rolled_back_to_chapter)
         self.assertEqual(r_dead.ending_id, "end_29")
         self.assertEqual(r_dead.unlocked_count, 1)
+        # Auto-rolled back directly to start of Ch3 (dress_code) while keeping path='mic'!
+        self.assertEqual(r_dead.scene_view.scene_id, "dress_code")
+        self.assertTrue(r_dead.scene_view.can_return_to_fail)
+        self.assertIn("path=mic", self.engine.get_status_summary(uid, "quest")["flags_summary"])
 
-        # Simulate full process restart before rolling back
+        # Simulate full process restart before clicking "Вернуться к провалу"
         self.engine.close()
         self.engine = QuestEngine(quests_dir=self.quests_dir, db_path=self.db_path)
 
-        # Verify stale button click on exam does not run after death
+        # Clicking stale old exam button while back at dress_code must be rejected cleanly
         stale = self.engine.choose_option(uid, "exam", 1)
         self.assertTrue(stale.stale)
 
-        # Rollback to current chapter (Ch3 -> dress_code) while keeping path='mic'!
+        # Verify user CAN return to fail spot (exam with casual outfit) via rollback_to_fail
+        rb_fail = self.engine.rollback_to_fail(uid, "quest")
+        self.assertTrue(rb_fail.success)
+        self.assertEqual(rb_fail.scene_view.scene_id, "exam")
+        self.assertIn("outfit=casual", rb_fail.restored_flags_summary)
+
+        # Rollback to current chapter (Ch3 -> dress_code) clears fail checkpoint and resets outfit
         rb_ch3 = self.engine.rollback_to_current_chapter(uid, "quest")
         self.assertTrue(rb_ch3.success)
         self.assertEqual(rb_ch3.scene_view.scene_id, "dress_code")
+        self.assertFalse(rb_ch3.scene_view.can_return_to_fail)
         self.assertIn("path=mic", rb_ch3.restored_flags_summary)
         self.assertNotIn("outfit=casual", rb_ch3.restored_flags_summary)
 
@@ -127,14 +144,18 @@ class QuestEngineTestSuite(unittest.TestCase):
         self.assertTrue(r_win.scene_view.ending_unlocked_now)
         self.assertEqual(r_win.scene_view.unlocked_count, 2)
 
-        # Roll back directly to Chapter 1 and switch to cheat path
+        # Roll back to Chapter 1 via Chapter Manager; verify later chapters CANNOT be jumped forward to!
         rb_ch1 = self.engine.rollback_to_chapter(uid, "ch1", "quest")
         self.assertTrue(rb_ch1.success)
         self.assertEqual(rb_ch1.scene_view.scene_id, "scene_1")
         self.assertEqual(self.engine.get_status_summary(uid)["flags_summary"], "стартовые")
+        fwd_block = self.engine.rollback_to_chapter(uid, "ch3", "quest")
+        self.assertFalse(fwd_block.success)
+        chs = self.engine.get_chapters_overview(uid, "quest")
+        self.assertEqual([c["can_rollback"] for c in chs], [True, False, False])
 
         # Verify endings count remains 2 after restart
-        self.engine.restart_quest(uid, "quest", keep_chapters=True)
+        self.engine.restart_quest(uid, "quest", keep_chapters=False)
         endings_info = self.engine.get_endings_overview(uid, "quest")
         self.assertEqual(endings_info["unlocked_count"], 2)
         self.assertEqual(endings_info["total_endings"], 36)
@@ -240,12 +261,11 @@ class QuestEngineTestSuite(unittest.TestCase):
         import subprocess
         import types
 
-        # 1. Verify console_bot.py end-to-end via stdin script (play -> snooze/toilet -> die -> rollback -> endings -> quit)
+        # 1. Verify console_bot.py end-to-end via stdin script (toilet -> die -> auto rollback -> [f] return to fail -> status -> endings -> quit)
         env = os.environ.copy()
         env["QUESTS_DIR"] = self.quests_dir
         env["QUEST_DB_PATH"] = os.path.join(self.tmpdir.name, "cli_test.db")
-        # 3 (toilet) -> 1 (wash face -> end_03) -> 1 (rollback to death!) -> s (status) -> e (endings) -> q (quit)
-        cli_input = "3\n1\n1\ns\ne\nq\n"
+        cli_input = "3\n1\nf\ns\ne\nq\n"
         proc = subprocess.run(
             [sys.executable, str(ROOT / "console_bot.py")],
             cwd=str(ROOT),
@@ -257,12 +277,13 @@ class QuestEngineTestSuite(unittest.TestCase):
             check=True,
         )
         self.assertIn("ГЛАЗА!!!", proc.stdout)
-        self.assertIn("Откат на шаг назад", proc.stdout)
+        self.assertIn("Автооткат в начало главы", proc.stdout)
+        self.assertIn("Возврат к месту провала", proc.stdout)
         self.assertIn("Концовки: 1/36", proc.stdout)
 
         # 2. Verify telegram_bot.py handlers with lightweight TeleBot stub
-        sent_messages: list[str] = []
-        edited_messages: list[str] = []
+        sent_messages: list[tuple[str, str | None, object]] = []
+        edited_messages: list[tuple[str, str | None]] = []
 
         fake_telebot = types.ModuleType("telebot")
         fake_types = types.ModuleType("telebot.types")
@@ -296,10 +317,10 @@ class QuestEngineTestSuite(unittest.TestCase):
                 return lambda fn: fn
             def answer_callback_query(self, *_a, **_kw):
                 pass
-            def send_message(self, _cid, text, reply_markup=None):
-                sent_messages.append(text)
+            def send_message(self, _cid, text, reply_markup=None, parse_mode=None):
+                sent_messages.append((text, parse_mode, reply_markup))
             def edit_message_text(self, text, **_kw):
-                edited_messages.append(text)
+                edited_messages.append((text, _kw.get("parse_mode")))
             def edit_message_reply_markup(self, *_a, **_kw):
                 pass
             def send_sticker(self, *_a, **_kw):
@@ -331,21 +352,50 @@ class QuestEngineTestSuite(unittest.TestCase):
 
             msg = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=10)
             tg_mod.cmd_start(msg)
-            self.assertTrue(any("Общага, утро" in m for m in sent_messages))
+            self.assertTrue(any("Общага, утро" in m[0] and m[1] == "HTML" for m in sent_messages))
 
-            # Click option 1 (alarm snooze kill -> end_02)
+            # Click option 1 (alarm snooze kill -> end_02) -> auto-rolls back to chapter 1 AND adds rb|fail button!
             call_die = types.SimpleNamespace(id="c1", message=msg, data="opt|scene_1|1")
             tg_mod.handle_callback(call_die)
-            self.assertTrue(any("Восстание машин" in m for m in edited_messages))
-            self.assertTrue(any("1/36" in m for m in sent_messages))
+            self.assertTrue(any("Восстание машин" in m[0] and m[1] == "HTML" for m in edited_messages))
+            self.assertTrue(any("Автооткат к началу главы" in m[0] for m in sent_messages))
+            self.assertTrue(any(m[2] and any(b.callback_data == "rb|fail" for b in m[2].buttons) for m in sent_messages))
 
-            # Roll back to death spot via button
-            call_rb = types.SimpleNamespace(id="c2", message=msg, data="rb|death")
-            tg_mod.handle_callback(call_rb)
+            # Click rb|fail to jump right back to fail scene
+            call_fail_rb = types.SimpleNamespace(id="c2", message=msg, data="rb|fail")
+            tg_mod.handle_callback(call_fail_rb)
+            self.assertTrue(any("Возврат к месту провала" in m[0] for m in sent_messages))
+
+            # Open /menu and /chapters and /endings
+            tg_mod.cmd_menu(msg)
+            self.assertTrue(any("Менеджер глав" in m[0] or (m[2] and any("Менеджер глав" in b.text for b in m[2].buttons)) for m in sent_messages))
             tg_mod.cmd_chapters(msg)
-            self.assertTrue(any("Глава 1: Утро в общаге" in m for m in sent_messages))
+            self.assertTrue(any("Менеджер глав" in m[0] for m in sent_messages))
             tg_mod.cmd_endings(msg)
-            self.assertTrue(any("Восстание машин" in m for m in sent_messages))
+            self.assertTrue(any("Восстание машин" in m[0] for m in sent_messages))
+
+            # Test smart wrapping when scene has an option > INLINE_BTN_MAX (learn_1 has 67-char option)
+            view_learn = tg_mod.engine.get_current_view(555, "quest")
+            view_learn.scene_id = "learn_1"
+            view_learn.options = [
+                (0, "Короткий выбор"),
+                (2, "Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)"),
+            ]
+            body, mk = tg_mod._build_scene_payload(view_learn)
+            self.assertIn("<b>Варианты:</b>", body)
+            self.assertIn("Искать мудреца", body)
+            for b in mk.buttons:
+                self.assertLessEqual(len(b.text), tg_mod.INLINE_BTN_MAX + 2)
+
+            # Ensure no cheesy UI emojis remain in engine/bot messages & buttons
+            import re
+            ui_emoji_re = re.compile(r"[📚📖🔙🔄📍🚩🧭💾🆕🔁👑🔒✅🎮↩▶💀]")
+            for text, _pm, mk in sent_messages:
+                if "ДИСКЛЕЙМЕР" not in text:
+                    self.assertIsNone(ui_emoji_re.search(text), msg=f"Unexpected emoji in message: {text}")
+                if mk:
+                    for b in mk.buttons:
+                        self.assertIsNone(ui_emoji_re.search(b.text), msg=f"Unexpected emoji in button: {b.text}")
             tg_mod.engine.close()
         finally:
             sys.modules.pop("telegram_bot", None)
@@ -366,6 +416,15 @@ class QuestEngineTestSuite(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_initial_state_migration_preserves_saved_progress(self) -> None:
+        self.engine.start_quest(888, "quest", preserve_progress=False)
+        self.engine.choose_option(888, "scene_1", 0, "quest")  # snooze_count = 1
+        # Simulate new variable added to quest.json later while reloading same DB
+        self.engine.quests["quest"].data["initial_state"]["new_patch_flag"] = "ready"
+        _, rec = self.engine._ensure_record(888, "quest")
+        self.assertEqual(rec["state"]["snooze_count"], 1)
+        self.assertEqual(rec["state"]["new_patch_flag"], "ready")
 
 
 if __name__ == "__main__":

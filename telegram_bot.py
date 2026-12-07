@@ -1,10 +1,12 @@
-"""Telegram bot client powered by QuestEngine with persistence and chapter rollbacks."""
+"""Telegram bot client powered by QuestEngine with persistence, auto chapter rollback on fail, and wrapped options."""
 
 from __future__ import annotations
 
+import html
 import os
 import signal
 import sys
+import textwrap
 import telebot
 from dotenv import load_dotenv
 from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
@@ -23,9 +25,33 @@ engine = QuestEngine(
     db_path=os.getenv("QUEST_DB_PATH") or os.path.join(os.getenv("QUEST_DATA_DIR", "data"), "progress.db"),
 )
 
+SEP = "──────────"
+INLINE_BTN_MAX = 32
+TEXT_WRAP_WIDTH = 44
+
 print(f"Quests loaded: {len(engine.quests)}")
 for qid, qdef in engine.quests.items():
     print(f"  - {qid}: '{qdef.title}' ({len(qdef.chapters)} chapters, {qdef.total_endings} endings)")
+
+
+def _esc(val: object) -> str:
+    return html.escape(str(val or ""), quote=False)
+
+
+def _shorten_label(text: str, max_len: int = INLINE_BTN_MAX) -> str:
+    """Shortens button labels cleanly along word boundaries without mid-word clipping."""
+    clean = " ".join(str(text or "").split())
+    if len(clean) <= max_len:
+        return clean
+    first_word = clean.split(" ", 1)[0]
+    if len(first_word) >= max_len:
+        return clean[: max_len - 1] + "…"
+    return textwrap.shorten(clean, width=max_len, placeholder="…")
+
+
+def _wrap_block(text: str, width: int = TEXT_WRAP_WIDTH) -> str:
+    """Wraps long option lines neatly along word boundaries."""
+    return "\n".join(textwrap.wrap(" ".join(str(text or "").split()), width=width) or [str(text or "")])
 
 
 def _safe_answer(call_id: str, text: str | None = None) -> None:
@@ -35,11 +61,25 @@ def _safe_answer(call_id: str, text: str | None = None) -> None:
         print(f"Failed to answer callback query: {exc}")
 
 
+def _send_html(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
+    try:
+        bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode="HTML")
+    except TypeError:
+        bot.send_message(chat_id, text, reply_markup=reply_markup)
+
+
+def _edit_html(chat_id: int, message_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
+    try:
+        bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=reply_markup, parse_mode="HTML")
+    except TypeError:
+        bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=reply_markup)
+
+
 def _send_chunked(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
     """Splits long Telegram messages safely within the 4096-character limit."""
     limit = 3900
     if len(text) <= limit:
-        bot.send_message(chat_id, text, reply_markup=reply_markup)
+        _send_html(chat_id, text, reply_markup=reply_markup)
         return
     chunks: list[str] = []
     current = ""
@@ -53,7 +93,7 @@ def _send_chunked(chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | 
         chunks.append(current)
     for idx, chunk in enumerate(chunks):
         markup = reply_markup if idx == len(chunks) - 1 else None
-        bot.send_message(chat_id, chunk, reply_markup=markup)
+        _send_html(chat_id, chunk, reply_markup=markup)
 
 
 def _clear_markup_or_edit(chat_id: int, message_id: int | None, new_text: str | None = None) -> None:
@@ -61,7 +101,7 @@ def _clear_markup_or_edit(chat_id: int, message_id: int | None, new_text: str | 
         return
     if new_text is not None:
         try:
-            bot.edit_message_text(new_text, chat_id=chat_id, message_id=message_id)
+            _edit_html(chat_id, message_id, new_text)
             return
         except telebot.apihelper.ApiTelegramException:
             pass
@@ -82,92 +122,116 @@ def _ensure_active_quest(chat_id: int) -> str | None:
     return None
 
 
-def _build_scene_markup(view: SceneView) -> InlineKeyboardMarkup:
+def _build_scene_payload(view: SceneView) -> tuple[str, InlineKeyboardMarkup]:
+    """Formats scene header/body and wraps overly long option texts neatly above compact inline buttons."""
+    long_mode = any(len(" ".join(t.split())) > INLINE_BTN_MAX for _, t in view.options)
+    parts = [f"<i>{_esc(view.chapter_title)}</i>", SEP, "", _esc(view.text)]
+
     markup = InlineKeyboardMarkup(row_width=1)
-    for idx, btn_text in view.options:
-        markup.add(InlineKeyboardButton(btn_text, callback_data=f"opt|{view.scene_id}|{idx}"))
+    if long_mode and view.options:
+        parts.extend(["", SEP, "<b>Варианты:</b>"])
+        for disp_idx, (real_idx, btn_text) in enumerate(view.options, 1):
+            wrapped = _esc(_wrap_block(btn_text, TEXT_WRAP_WIDTH))
+            parts.append(f"<b>{disp_idx}.</b> {wrapped}")
+            short_lbl = f"{disp_idx}. {_shorten_label(btn_text, INLINE_BTN_MAX - 3)}"
+            markup.add(InlineKeyboardButton(short_lbl, callback_data=f"opt|{view.scene_id}|{real_idx}"))
+    else:
+        for real_idx, btn_text in view.options:
+            markup.add(InlineKeyboardButton(btn_text, callback_data=f"opt|{view.scene_id}|{real_idx}"))
+
+    if view.can_return_to_fail:
+        fail_lbl = _shorten_label("Вернуться к месту провала", INLINE_BTN_MAX)
+        markup.add(InlineKeyboardButton(fail_lbl, callback_data="rb|fail"))
+
     if view.is_ending_scene:
+        if view.can_step_back:
+            markup.add(InlineKeyboardButton("На шаг назад", callback_data="rb|death"))
         markup.add(
-            InlineKeyboardButton("📚 Выбрать главу (откат)", callback_data="rb|ch_menu"),
-            InlineKeyboardButton("🏆 Концовки", callback_data="show|endings"),
+            InlineKeyboardButton("Менеджер глав", callback_data="rb|ch_menu"),
+            InlineKeyboardButton("Концовки", callback_data="show|endings"),
         )
-    return markup
+
+    return "\n".join(parts), markup
 
 
 def _build_rollback_markup(
     can_step_back: bool,
+    can_return_to_fail: bool = False,
     chapter_title: str = "",
 ) -> InlineKeyboardMarkup:
     markup = InlineKeyboardMarkup(row_width=1)
-    if can_step_back:
-        markup.add(InlineKeyboardButton("🔙 На место смерти (шаг назад)", callback_data="rb|death"))
-    ch_label = f"📖 В начало главы ({chapter_title})" if chapter_title else "📖 В начало текущей главы"
-    if len(ch_label) > 54:
-        ch_label = ch_label[:51] + "…"
+    if can_return_to_fail:
+        markup.add(InlineKeyboardButton("Вернуться к месту провала", callback_data="rb|fail"))
+    elif can_step_back:
+        markup.add(InlineKeyboardButton("На шаг назад", callback_data="rb|death"))
+    ch_label = _shorten_label(f"В начало главы: {chapter_title}" if chapter_title else "В начало текущей главы", 38)
     markup.add(InlineKeyboardButton(ch_label, callback_data="rb|cur_ch"))
-    markup.add(InlineKeyboardButton("📚 Выбрать главу для отката", callback_data="rb|ch_menu"))
+    markup.add(InlineKeyboardButton("Менеджер глав", callback_data="rb|ch_menu"))
     markup.add(
-        InlineKeyboardButton("🏆 Концовки", callback_data="show|endings"),
-        InlineKeyboardButton("🔄 Начать квест заново", callback_data="restart"),
+        InlineKeyboardButton("Концовки", callback_data="show|endings"),
+        InlineKeyboardButton("Начать квест заново", callback_data="restart"),
     )
     return markup
 
 
 def send_scene_view(chat_id: int, view: SceneView | None, edit_message_id: int | None = None) -> None:
     if not view:
-        bot.send_message(chat_id, "Квест не выбран. Нажми /start или /choose.")
+        _send_html(chat_id, "Квест не выбран. Используй /start или /choose.")
         return
 
     if view.missing_scene:
-        msg = "Error: scene not found!"
-        markup = _build_rollback_markup(view.can_step_back, view.chapter_title)
+        msg = "<b>Ошибка:</b> сцена не найдена."
+        markup = _build_rollback_markup(view.can_step_back, view.can_return_to_fail, view.chapter_title)
         if edit_message_id:
             try:
-                bot.edit_message_text(msg, chat_id=chat_id, message_id=edit_message_id, reply_markup=markup)
+                _edit_html(chat_id, edit_message_id, msg, reply_markup=markup)
                 return
             except telebot.apihelper.ApiTelegramException:
                 pass
-        bot.send_message(chat_id, msg, reply_markup=markup)
+        _send_html(chat_id, msg, reply_markup=markup)
         return
 
     if view.is_finished:
         _clear_markup_or_edit(chat_id, edit_message_id)
         status = engine.get_status_summary(chat_id, view.quest_id)
         ch_title = status["chapter_title"] if status else view.chapter_title
-        markup = _build_rollback_markup(view.can_step_back, ch_title)
-        bot.send_message(
+        markup = _build_rollback_markup(view.can_step_back, view.can_return_to_fail, ch_title)
+        _send_html(
             chat_id,
-            f"💀 Пробег остановлен на главе «{ch_title}».\n"
-            f"🏆 Концовки: {view.unlocked_count}/{view.total_endings}\n\n"
-            "Выбери действие для продолжения:",
+            f"<b>Пробег остановлен</b>\n"
+            f"Глава: {_esc(ch_title)}\n"
+            f"Концовки: <code>{view.unlocked_count}/{view.total_endings}</code>\n"
+            f"{SEP}\n"
+            "Выбери действие:",
             reply_markup=markup,
         )
         return
 
-    markup = _build_scene_markup(view)
+    scene_body, markup = _build_scene_payload(view)
     if edit_message_id:
         try:
-            bot.edit_message_text(view.text, chat_id=chat_id, message_id=edit_message_id, reply_markup=markup)
+            _edit_html(chat_id, edit_message_id, scene_body, reply_markup=markup)
         except telebot.apihelper.ApiTelegramException as exc:
             if "message is not modified" not in str(exc).lower():
-                _send_chunked(chat_id, view.text, reply_markup=markup)
+                _send_chunked(chat_id, scene_body, reply_markup=markup)
     else:
-        _send_chunked(chat_id, view.text, reply_markup=markup)
+        _send_chunked(chat_id, scene_body, reply_markup=markup)
 
     if view.is_ending_scene and view.total_endings > 0:
-        badge = "🆕 Открыта новая концовка!" if view.ending_unlocked_now else "🏆 Концовка уже открыта ранее."
-        bot.send_message(
+        badge = "Открыта новая концовка" if view.ending_unlocked_now else "Концовка уже открыта ранее"
+        _send_html(
             chat_id,
-            f"{badge}\nФинал: {view.ending_title}\n"
-            f"Прогресс: {view.unlocked_count}/{view.total_endings}",
+            f"<b>{badge}</b>\n"
+            f"Финал: {_esc(view.ending_title)}\n"
+            f"Прогресс: <code>{view.unlocked_count}/{view.total_endings}</code>",
         )
 
 
 def send_ending_outcome(chat_id: int, res: ChoiceResult, edit_message_id: int | None = None) -> None:
-    ending_body = f"💀 {res.ending_text}"
+    ending_body = f"<b>КОНЕЦ ВЕТКИ</b>\n{SEP}\n\n{_esc(res.ending_text)}"
     if edit_message_id:
         try:
-            bot.edit_message_text(ending_body, chat_id=chat_id, message_id=edit_message_id)
+            _edit_html(chat_id, edit_message_id, ending_body)
         except telebot.apihelper.ApiTelegramException:
             _send_chunked(chat_id, ending_body)
     else:
@@ -179,52 +243,104 @@ def send_ending_outcome(chat_id: int, res: ChoiceResult, edit_message_id: int | 
         except telebot.apihelper.ApiTelegramException:
             bot.send_message(chat_id, f"[Sticker placeholder: {res.sticker}]")
 
-    status_badge = "🆕 Открыта новая концовка!" if res.ending_is_new else "🔁 Эта концовка уже была открыта."
+    status_badge = "Открыта новая концовка" if res.ending_is_new else "Эта концовка уже была открыта"
     total_part = f"{res.unlocked_count}/{res.total_endings}" if res.total_endings > 0 else f"{res.unlocked_count}"
+
+    if res.auto_rolled_back_to_chapter and res.scene_view:
+        _send_html(
+            chat_id,
+            f"<b>{status_badge}</b>\n"
+            f"Концовки: <code>{total_part}</code>\n"
+            f"{SEP}\n"
+            f"Автооткат к началу главы: <i>{_esc(res.died_in_chapter_title)}</i>\n"
+            "Можно сразу переиграть главу или нажать «Вернуться к месту провала» под сценой.",
+        )
+        send_scene_view(chat_id, res.scene_view)
+        return
+
     footer = (
-        f"{status_badge}\n"
-        f"🏆 Концовки: {total_part}\n"
-        f"📍 Глава: {res.died_in_chapter_title}\n\n"
-        "Куда откатимся?"
+        f"<b>{status_badge}</b>\n"
+        f"Концовки: <code>{total_part}</code>\n"
+        f"Глава: {_esc(res.died_in_chapter_title)}\n"
+        f"{SEP}\n"
+        "Куда откатиться?"
     )
-    markup = _build_rollback_markup(res.can_step_back, res.died_in_chapter_title)
-    bot.send_message(chat_id, footer, reply_markup=markup)
+    markup = _build_rollback_markup(res.can_step_back, res.can_return_to_fail, res.died_in_chapter_title)
+    _send_html(chat_id, footer, reply_markup=markup)
+
+
+def send_main_menu(chat_id: int, quest_id: str | None = None) -> None:
+    qid = quest_id or _ensure_active_quest(chat_id)
+    if not qid:
+        send_quest_picker(chat_id)
+        return
+    st = engine.get_status_summary(chat_id, qid)
+    markup = InlineKeyboardMarkup(row_width=1)
+    if st and st["can_step_back"]:
+        markup.add(InlineKeyboardButton("Продолжить игру", callback_data="resume_quest"))
+    else:
+        markup.add(InlineKeyboardButton("К текущей сцене", callback_data="resume_quest"))
+    markup.add(
+        InlineKeyboardButton("Менеджер глав (откат)", callback_data="rb|ch_menu"),
+        InlineKeyboardButton("Концовки", callback_data="show|endings"),
+        InlineKeyboardButton("Начать квест заново", callback_data="restart"),
+    )
+    if len(engine.quests) > 1:
+        markup.add(InlineKeyboardButton("Сменить квест", callback_data="show|choose"))
+
+    ch_title = st["chapter_title"] if st else ""
+    flags_txt = st["flags_summary"] if st else "стартовые"
+    end_txt = f"{st['unlocked_endings']}/{st['total_endings']}" if st else "0/0"
+    _send_html(
+        chat_id,
+        f"<b>Меню: {_esc(st['quest_title'] if st else qid)}</b>\n"
+        f"{SEP}\n"
+        f"Глава: {_esc(ch_title)}\n"
+        f"Флаги: <code>{_esc(flags_txt)}</code>\n"
+        f"Концовки: <code>{end_txt}</code>",
+        reply_markup=markup,
+    )
 
 
 def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_id: int | None = None) -> None:
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
-        bot.send_message(chat_id, "Сначала выбери квест через /choose или /start.")
+        _send_html(chat_id, "Сначала выбери квест через /choose или /start.")
         return
 
     chapters = engine.get_chapters_overview(chat_id, qid)
     if not chapters:
-        bot.send_message(chat_id, "Главы не найдены.")
+        _send_html(chat_id, "Главы не найдены.")
         return
 
-    lines = ["📚 Откат по главам (сохраняются выборы и флаги на момент входа):", ""]
+    lines = [
+        "<b>Менеджер глав</b>",
+        "Откат сохраняет флаги и выборы на входе в главу (переход вперёд закрыт).",
+        SEP,
+        "",
+    ]
     markup = InlineKeyboardMarkup(row_width=1)
 
     for ch in chapters:
-        if ch["unlocked"]:
-            icon = "📍" if ch["is_current"] else "✅"
+        if ch["can_rollback"]:
+            mark = "[Текущая]" if ch["is_current"] else "[Доступна]"
             lines.append(
-                f"{icon} {ch['title']}\n"
-                f"   └ Сцена: {ch['entry_scene']} | Выборов: {ch['choices_count']} | Флаги: {ch['flags_summary']}"
+                f"<b>{mark} {_esc(ch['title'])}</b>\n"
+                f"   Вход: <code>{_esc(ch['entry_scene'])}</code>  |  Выборов: {ch['choices_count']}\n"
+                f"   Флаги: <code>{_esc(ch['flags_summary'])}</code>\n"
             )
-            btn_text = f"{icon} {ch['title']}"
-            if len(btn_text) > 54:
-                btn_text = btn_text[:51] + "…"
+            prefix = "В начало: " if ch["is_current"] else "Откат: "
+            btn_text = _shorten_label(f"{prefix}{ch['title']}", INLINE_BTN_MAX + 6)
             markup.add(InlineKeyboardButton(btn_text, callback_data=f"rb|ch|{ch['id']}"))
         else:
-            lines.append(f"🔒 {ch['title']} — ещё не открыта")
+            lines.append(f"[Недоступна] {_esc(ch['title'])}\n")
 
-    markup.add(InlineKeyboardButton("↩️ Вернуться к текущей сцене", callback_data="rb|back_scene"))
+    markup.add(InlineKeyboardButton("Вернуться к текущей сцене", callback_data="rb|back_scene"))
     text = "\n".join(lines)
 
     if edit_message_id and len(text) <= 3900:
         try:
-            bot.edit_message_text(text, chat_id=chat_id, message_id=edit_message_id, reply_markup=markup)
+            _edit_html(chat_id, edit_message_id, text, reply_markup=markup)
             return
         except telebot.apihelper.ApiTelegramException:
             pass
@@ -234,33 +350,37 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
 def send_endings_summary(chat_id: int, quest_id: str | None = None) -> None:
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
-        bot.send_message(chat_id, "Ты ещё не начал квест. Нажми /choose или /start.")
+        _send_html(chat_id, "Ты ещё не начал квест. Используй /choose или /start.")
         return
 
     info = engine.get_endings_overview(chat_id, qid)
     if not info:
-        bot.send_message(chat_id, "Данные о концовках недоступны.")
+        _send_html(chat_id, "Данные о концовках недоступны.")
         return
 
-    header = f"🏆 Концовки квеста «{info['quest_title']}»: {info['unlocked_count']}/{info['total_endings']} ({info['percent']}%)"
-    lines = [header, ""]
+    lines = [
+        f"<b>Концовки: {_esc(info['quest_title'])}</b>",
+        f"Прогресс: <code>{info['unlocked_count']}/{info['total_endings']}</code> ({info['percent']}%)",
+        SEP,
+        "",
+    ]
     if info["unlocked_items"]:
-        for item in info["unlocked_items"]:
-            icon = "👑" if item.get("is_victory") else "✅"
-            lines.append(f"{icon} {item['title']}")
+        for idx, item in enumerate(info["unlocked_items"], 1):
+            tag = "[Победа] " if item.get("is_victory") else ""
+            lines.append(f"{idx}. {tag}{_esc(item['title'])}")
     else:
         lines.append("Пока не открыто ни одной концовки.")
 
     if info["locked_count"] > 0:
-        lines.append(f"\n🔒 Осталось открыть: {info['locked_count']}")
+        lines.append(f"\n{SEP}\nОсталось открыть: <b>{info['locked_count']}</b>")
     _send_chunked(chat_id, "\n".join(lines))
 
 
 def send_quest_picker(chat_id: int) -> None:
     markup = InlineKeyboardMarkup(row_width=1)
     for q_id, q_def in engine.quests.items():
-        markup.add(InlineKeyboardButton(q_def.title, callback_data=f"start_quest|{q_id}"))
-    bot.send_message(chat_id, "Выбери квест:", reply_markup=markup)
+        markup.add(InlineKeyboardButton(_shorten_label(q_def.title, INLINE_BTN_MAX + 6), callback_data=f"start_quest|{q_id}"))
+    _send_html(chat_id, "<b>Выбери квест:</b>", reply_markup=markup)
 
 
 def begin_or_prompt_quest(chat_id: int, quest_id: str) -> None:
@@ -271,32 +391,30 @@ def begin_or_prompt_quest(chat_id: int, quest_id: str) -> None:
 
     if engine.has_resume_state(chat_id, quest_id):
         status = engine.get_status_summary(chat_id, quest_id)
+        view = engine.get_current_view(chat_id, quest_id)
         markup = InlineKeyboardMarkup(row_width=1)
-        if status and status["is_finished"]:
-            markup.add(
-                InlineKeyboardButton("🔙 На место последней смерти", callback_data="rb|death"),
-                InlineKeyboardButton("📖 В начало последней главы", callback_data="rb|cur_ch"),
-            )
-        else:
-            markup.add(InlineKeyboardButton("▶ Продолжить с места остановки", callback_data="resume_quest"))
+        markup.add(InlineKeyboardButton("Продолжить с места остановки", callback_data="resume_quest"))
+        if view and view.can_return_to_fail:
+            markup.add(InlineKeyboardButton("Вернуться к месту провала", callback_data="rb|fail"))
         markup.add(
-            InlineKeyboardButton("📚 Выбрать главу (откат)", callback_data="rb|ch_menu"),
-            InlineKeyboardButton("🔄 Начать сначала (концовки сохранятся)", callback_data="restart"),
+            InlineKeyboardButton("Менеджер глав (откат)", callback_data="rb|ch_menu"),
+            InlineKeyboardButton("Начать сначала", callback_data="restart"),
         )
         ch_title = status["chapter_title"] if status else ""
         flags_txt = status["flags_summary"] if status else ""
-        bot.send_message(
+        _send_html(
             chat_id,
-            f"💾 Найден сохранённый прогресс в «{qdef.title}».\n"
-            f"📍 Глава: {ch_title}\n"
-            f"🚩 Флаги: {flags_txt}\n"
-            f"🏆 Концовки: {status['unlocked_endings'] if status else 0}/{qdef.total_endings}",
+            f"<b>Сохранённый прогресс: {_esc(qdef.title)}</b>\n"
+            f"{SEP}\n"
+            f"Глава: {_esc(ch_title)}\n"
+            f"Флаги: <code>{_esc(flags_txt)}</code>\n"
+            f"Концовки: <code>{status['unlocked_endings'] if status else 0}/{qdef.total_endings}</code>",
             reply_markup=markup,
         )
         return
 
     view = engine.start_quest(chat_id, quest_id, preserve_progress=False)
-    bot.send_message(chat_id, qdef.data.get("initial_message", "Welcome to the game!"))
+    _send_html(chat_id, _esc(qdef.data.get("initial_message", "Welcome to the game!")))
     send_scene_view(chat_id, view)
 
 
@@ -304,7 +422,7 @@ def begin_or_prompt_quest(chat_id: int, quest_id: str) -> None:
 def cmd_start(message):
     chat_id = message.chat.id
     if not engine.quests:
-        bot.send_message(chat_id, "No quests loaded!")
+        _send_html(chat_id, "Квесты не загружены.")
         return
     if len(engine.quests) == 1:
         begin_or_prompt_quest(chat_id, next(iter(engine.quests)))
@@ -312,11 +430,16 @@ def cmd_start(message):
         send_quest_picker(chat_id)
 
 
+@bot.message_handler(commands=["menu"])
+def cmd_menu(message):
+    send_main_menu(message.chat.id)
+
+
 @bot.message_handler(commands=["choose"])
 def cmd_choose(message):
     chat_id = message.chat.id
     if not engine.quests:
-        bot.send_message(chat_id, "No quests loaded!")
+        _send_html(chat_id, "Квесты не загружены.")
         return
     send_quest_picker(chat_id)
 
@@ -326,7 +449,7 @@ def cmd_continue(message):
     chat_id = message.chat.id
     qid = _ensure_active_quest(chat_id)
     if not qid:
-        bot.send_message(chat_id, "Сначала выбери квест: /choose или /start.")
+        _send_html(chat_id, "Сначала выбери квест: /choose или /start.")
         return
     send_scene_view(chat_id, engine.get_current_view(chat_id, qid))
 
@@ -336,12 +459,18 @@ def cmd_back(message):
     chat_id = message.chat.id
     qid = _ensure_active_quest(chat_id)
     if not qid:
-        bot.send_message(chat_id, "Сначала выбери квест: /choose или /start.")
+        _send_html(chat_id, "Сначала выбери квест: /choose или /start.")
         return
     res = engine.rollback_to_death(chat_id, qid)
-    bot.send_message(chat_id, f"{res.message}\n🚩 Флаги: {res.restored_flags_summary}" if res.success else res.message)
     if res.success:
+        _send_html(
+            chat_id,
+            f"<b>{_esc(res.message)}</b>\n"
+            f"Флаги: <code>{_esc(res.restored_flags_summary)}</code>",
+        )
         send_scene_view(chat_id, res.scene_view)
+    else:
+        _send_html(chat_id, _esc(res.message))
 
 
 @bot.message_handler(commands=["chapters"])
@@ -359,23 +488,25 @@ def cmd_status(message):
     chat_id = message.chat.id
     qid = _ensure_active_quest(chat_id)
     if not qid:
-        bot.send_message(chat_id, "Сначала выбери квест: /choose или /start.")
+        _send_html(chat_id, "Сначала выбери квест: /choose или /start.")
         return
     st = engine.get_status_summary(chat_id, qid)
     if not st:
-        bot.send_message(chat_id, "Статус недоступен.")
+        _send_html(chat_id, "Статус недоступен.")
         return
     lines = [
-        f"🎮 Квест: {st['quest_title']}",
-        f"📍 Глава: {st['chapter_title']} (сцена: {st['scene_id']})",
-        f"🚩 Флаги: {st['flags_summary']}",
-        f"📚 Открыто глав: {st['unlocked_chapters']}/{st['total_chapters']}",
-        f"🏆 Концовки: {st['unlocked_endings']}/{st['total_endings']}",
+        f"<b>{_esc(st['quest_title'])}</b>",
+        SEP,
+        f"Глава: {_esc(st['chapter_title'])}",
+        f"Сцена: <code>{_esc(st['scene_id'])}</code>",
+        f"Флаги: <code>{_esc(st['flags_summary'])}</code>",
+        f"Открыто глав: <code>{st['unlocked_chapters']}/{st['total_chapters']}</code>",
+        f"Концовки: <code>{st['unlocked_endings']}/{st['total_endings']}</code>",
     ]
     if st["recent_choices"]:
-        lines.append("\n🧭 Последние выборы:")
+        lines.extend(["", SEP, "<b>Последние выборы:</b>"])
         for item in st["recent_choices"]:
-            lines.append(f"• [{item['scene']}] {item['choice']}")
+            lines.append(f"• <code>{_esc(item['scene'])}</code> — {_esc(item['choice'])}")
     _send_chunked(chat_id, "\n".join(lines))
 
 
@@ -384,7 +515,7 @@ def cmd_status(message):
         call.data.startswith("start_quest|")
         or call.data.startswith("opt|")
         or call.data.startswith("rb|")
-        or call.data in {"restart", "resume_quest", "show|endings"}
+        or call.data in {"restart", "resume_quest", "show|endings", "show|choose"}
     )
 )
 def handle_callback(call):
@@ -395,6 +526,11 @@ def handle_callback(call):
     if data == "show|endings":
         _safe_answer(call.id)
         send_endings_summary(chat_id)
+        return
+
+    if data == "show|choose":
+        _safe_answer(call.id)
+        send_quest_picker(chat_id)
         return
 
     if data.startswith("start_quest|"):
@@ -417,15 +553,15 @@ def handle_callback(call):
         qid = _ensure_active_quest(chat_id)
         if qid:
             qdef = engine.quests[qid]
-            bot.send_message(chat_id, qdef.data.get("initial_message", "Начинаем заново!"))
-            send_scene_view(chat_id, engine.restart_quest(chat_id, qid, keep_chapters=True))
+            _send_html(chat_id, _esc(qdef.data.get("initial_message", "Начинаем заново!")))
+            send_scene_view(chat_id, engine.restart_quest(chat_id, qid, keep_chapters=False))
         return
 
     if data.startswith("rb|"):
         _safe_answer(call.id)
         qid = _ensure_active_quest(chat_id)
         if not qid:
-            bot.send_message(chat_id, "Квест не выбран. Нажми /start.")
+            _send_html(chat_id, "Квест не выбран. Используй /start.")
             return
 
         if data == "rb|ch_menu":
@@ -438,7 +574,9 @@ def handle_callback(call):
             return
 
         _clear_markup_or_edit(chat_id, msg_id)
-        if data == "rb|death":
+        if data == "rb|fail":
+            res = engine.rollback_to_fail(chat_id, qid)
+        elif data == "rb|death":
             res = engine.rollback_to_death(chat_id, qid)
         elif data == "rb|cur_ch":
             res = engine.rollback_to_current_chapter(chat_id, qid)
@@ -449,10 +587,14 @@ def handle_callback(call):
             return
 
         if res.success:
-            bot.send_message(chat_id, f"{res.message}\n🚩 Флаги: {res.restored_flags_summary}")
+            _send_html(
+                chat_id,
+                f"<b>{_esc(res.message)}</b>\n"
+                f"Флаги: <code>{_esc(res.restored_flags_summary)}</code>",
+            )
             send_scene_view(chat_id, res.scene_view)
         else:
-            bot.send_message(chat_id, res.message)
+            _send_html(chat_id, _esc(res.message))
         return
 
     # opt|<scene_id>|<opt_idx>
@@ -475,7 +617,7 @@ def handle_callback(call):
 
     res = engine.choose_option(chat_id, scene_id, opt_idx, quest_id=qid)
     if res.stale:
-        _safe_answer(call.id, "Эта кнопка уже устарела — показываю текущую сцену")
+        _safe_answer(call.id, "Эта кнопка уже устарела — показываю актуальную сцену")
         _clear_markup_or_edit(chat_id, msg_id)
         send_scene_view(chat_id, res.scene_view)
         return
@@ -486,7 +628,7 @@ def handle_callback(call):
 
     _safe_answer(call.id)
     for note in res.messages:
-        bot.send_message(chat_id, note)
+        _send_html(chat_id, _esc(note))
 
     if res.ending_triggered:
         send_ending_outcome(chat_id, res, edit_message_id=msg_id)
@@ -499,7 +641,11 @@ def handle_callback(call):
             bot.send_message(chat_id, f"[Sticker placeholder: {res.sticker}]")
 
     if res.chapter_changed and res.new_chapter_title:
-        bot.send_message(chat_id, f"📖 Новая глава: {res.new_chapter_title} (чекпоинт сохранён)")
+        _send_html(
+            chat_id,
+            f"<b>Новая глава:</b> {_esc(res.new_chapter_title)}\n"
+            "Чекпоинт сохранён.",
+        )
 
     send_scene_view(chat_id, res.scene_view, edit_message_id=msg_id)
 
@@ -522,9 +668,10 @@ if __name__ == "__main__":
     bot.set_my_commands(
         [
             BotCommand("/start", "Начать или продолжить квест"),
+            BotCommand("/menu", "Меню (главы, статус, концовки)"),
+            BotCommand("/chapters", "Менеджер глав (откат назад)"),
             BotCommand("/continue", "Вернуться к текущей сцене"),
-            BotCommand("/back", "Откат на шаг назад (перед смертью)"),
-            BotCommand("/chapters", "Выбрать главу для отката"),
+            BotCommand("/back", "Откат на шаг назад"),
             BotCommand("/endings", "Прогресс и список концовок"),
             BotCommand("/status", "Текущая глава, флаги и выборы"),
             BotCommand("/choose", "Выбрать другой квест"),
