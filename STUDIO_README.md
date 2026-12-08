@@ -1,111 +1,71 @@
 # Quest Studio (`studio` branch)
 
-**Quest Studio** is a visual authoring environment for `tg-quest-engine` that combines two tightly integrated tools and a live engine simulator:
+**Quest Studio** is an interactive visual authoring environment for `tg-quest-engine`, designed around two tightly integrated layers plus a live engine simulator and a built-in interactive guide:
 
-1. **Architect (UML / Sketcher)** — a visual node-and-edge canvas for designing quest structure: chapters, scenes, endings/fails, and transitions.
-2. **Logic Studio (JSON Compiler)** — a detailed logic editor with no-code builders, raw Python expression support, graph validation, and direct export to `quests/*.json`.
+1. **1. Storyboard & Notes (Human Layer)** — a freeform, non-compiled canvas for plot beats, sticky notes, author comments, and rough arrows. Nothing here is compiled into engine JSON, so you can brainstorm freely and promote ideas to Tool 2 when ready.
+2. **2. UML Quest Compiler (Engine Layer)** — an interactive UML diagram (modeled after `quest_uml.html`) where you edit **directly on the diagram**: click any **Scene**, **Ending**, **Chapter header**, or **Transition arrow/pill** to edit text, choice buttons, No-Code/Python flag actions, and conditions.
 
 ---
 
 ## 1. Quick Start
 
-1. Switch to the `studio` branch and start the local Studio server (uses Python standard library + `quest_engine.py`, no extra packages required):
-   ```bash
-   git checkout studio
-   python3 studio.py --host 127.0.0.1 --port 8765
-   ```
-2. Open in your browser: `http://127.0.0.1:8765/`
+```bash
+git checkout studio
+python3 studio.py --host 127.0.0.1 --port 8765
+# Open http://127.0.0.1:8765/
+```
 
-> **Offline mode:** Both tools auto-save your working project to browser `localStorage` and support local file import/export even without the server. Running `studio.py` is required for reading/saving `quests/*.json`, engine-level validation, and the **Live Engine Simulator**.
-
----
-
-## 2. Opening, Creating, and Managing Quests
-
-### Open an existing quest or template
-1. Select a quest from the top dropdown (lists all `*.json` files in `quests/` with scene/ending counts, plus `Example Quest (template)` from `quests/example_quest.json.example`).
-2. Click **Open** to load the quest into both **Architect** and **Logic Studio**.
-
-### Create a new quest
-1. Open **2. Logic Studio (JSON Compiler)** → click **Quest Settings & Variables**.
-2. Configure:
-   - **File ID** (`quests/<id>.json`, alphanumeric + `_` / `-`) — target filename when saving to disk.
-   - **Quest Name** and **Initial Message** (`initial_message`).
-   - **Variables & Flags** (`initial_state`) via **+ Variable** (`Bool`, `Number`, `String`).
-   - **Chapters** (`chapters`) and each chapter's `start_scene`.
-
-### Validate & Save
-* **Validate** — runs the engine validator (`validate_quest_payload`): checks Python syntax of all conditions/actions, verifies all `next` scene targets exist, checks chapter assignments, and counts reachable endings.
-* **Save to quests/** — compiles the project to clean `tg-quest-engine` JSON and writes `quests/<id>.json`.
+Click **Guide (?)** in the top bar (or press `?`) at any time for the built-in interactive manual, hotkey cheat sheet, and JSON/Python examples.
 
 ---
 
-## 3. Tool 1: Architect (UML / Sketcher)
+## 2. Opening, Creating, and Saving Quests
 
-Designed for fast, high-level story sketching before writing detailed JSON logic.
-
-* **Canvas navigation:** drag the empty background to pan, scroll to zoom. Use **Center** to reset the view and **Auto-Layout** to organize nodes by chapter.
-* **Creating blocks:**
-  * **+ Scene** — adds a blue scene node.
-  * **+ Ending / Fail** — adds a red (fail) or green (victory) ending node.
-  * **+ Chapter** (left sidebar) — adds a new chapter group box.
-* **Drawing edges:** click **Link Mode** (or click the blue port dot on the right edge of a scene card), then click the target scene or ending. Draft links are drawn as sketch edges; click a sketch edge to remove it.
-* **Author notes:** use the left inspector to write draft scene text, assign a chapter, and attach notes about flags or conditions.
-
-### Bidirectional Sync
-* **To Logic Studio →** (in the Architect inspector) — converts new scenes, endings, and sketch edges into **Logic Studio** `options` and `logic` rules without overwriting existing detailed logic.
-* **← Sync from Logic Studio** — refreshes the UML canvas with any scenes, endings, chapters, or transitions edited in Logic Studio.
-* Click **Open in Logic** in any node's inspector to jump straight to that node in Tool 2.
+1. **Open an existing quest:** pick a quest from the top dropdown (`quests/*.json` or `Example Quest (template)`) and click **Open**.
+2. **Create a new quest:** click **Settings** in the UML Inspector (or **Quest Settings & Vars**), set the **File ID** (`quests/<id>.json`), **Quest Name**, **Initial Message**, `initial_state` variables, and **Chapters**.
+3. **Validate & Save:** click **Validate** to run `validate_quest_payload` (checks Python syntax, missing `next` targets, and reachable endings), then **Save** (`Ctrl+S`) to write `quests/<id>.json`.
 
 ---
 
-## 4. Tool 2: Logic Studio (JSON Compiler)
+## 3. Tool 2: Interactive UML Quest Compiler (Main Workspace)
 
-Designed for exact quest logic, conditional text, flag mutations, and compiling to `tg-quest-engine` JSON.
+* **Click any Scene or Ending card** to edit its chapter, conditional text variants, or ending metadata (`ending_id`, `ending_title`, `sticker`, `countable`, `Victory`).
+* **Click any Transition arrow or label pill** (or click an option chip inside a Scene card) to edit:
+  * **Choice Button Label** (shown on Telegram `ReplyKeyboardMarkup`)
+  * **Flag Actions (`actions`)**: No-Code Builder (`=`, `+=`, `-=`, `Toggle`) or **Py** mode for arbitrary Python
+  * **Branch Conditions (`logic`)**: `Default`, No-Code `Builder` (`==`, `!=`, `>=`, `<=`, `>`, `<`), `Random %` slider, or `Python`
+  * **Target**: Scene (`next`) or Ending/Fail node
 
-### Left Navigator
-* Separate lists for **Scenes** (showing option count) and **Endings & Fails** (`End` / `Win` badges), plus instant search by ID, text, or title.
-
-### Scene Editor
-* **Scene Text Variants:** add conditional text blocks (the first matching condition is displayed) plus a **Default** fallback.
-* **Options (`options`):**
-  * **Flag Actions (`actions`):**
-    * **No-code builder:** choose a variable (autocompleted from `initial_state`), operator (`=`, `+=`, `-=`, `Toggle`), and value.
-    * **Python mode (`Py`):** click **Py** to write any custom Python statement (e.g. `state['score'] = max(0, state['score'] - 2)`), or **UI** to switch back.
-  * **Transitions & Conditions (`logic`):**
-    * **Default:** unconditional fallback branch.
-    * **Builder:** no-code comparison (`==`, `!=`, `>=`, `<=`, `>`, `<`) against a variable.
-    * **Random %:** probability slider from `1%` to `99%` (compiles to `random.random() < p`).
-    * **Python:** arbitrary Python boolean expression.
-    * **Target:** choose **Scene (`next`)** or **Ending / Fail** (select from defined ending blocks).
-
-### Ending / Fail Editor
-* Configure `ending_id`, `ending_title` (shown in `/endings`), full ending text, optional Telegram `sticker` `file_id`, **Count in /endings** (`countable`), and **Victory ending**.
-
----
-
-## 5. Live Engine Simulator
-
-* Click **Test in Engine** in the top bar (or **Test from this scene** inside any scene editor).
-* The right-hand **Engine Simulator** drawer runs a live `QuestEngine` session:
-  * Displays current scene, chapter, unlocked ending counter, and choice buttons.
-  * Shows the live `state` dictionary in real time.
-  * Supports **Return to fail spot** when hitting a fail ending.
+### Keyboard Shortcuts (when not typing in an input)
+| Key | Action |
+|---|---|
+| `S` or `N` | Create a new **Scene** |
+| `E` | Create a new **Ending / Fail** |
+| `C` | Create a new **Chapter** |
+| `L` | Toggle **Link Mode** (click source scene, then target node to create a choice + arrow) |
+| `A` | **Auto-Layout** chapters, scenes & endings |
+| `0` or `F` | **Center** / reset pan & zoom |
+| `Delete` / `Backspace` | Delete selected node or transition |
+| `Ctrl+S` | Save to `quests/<id>.json` |
+| `Ctrl+Enter` | Open **Engine Simulator** |
+| `?` | Open **Guide & Examples** |
 
 ---
 
-## 6. Import & Export (JSON & UML Diagrams)
+## 4. Tool 1: Storyboard & Notes (Human Layer)
 
-### Export
-* **Export JSON** — downloads the compiled `<questId>.json` ready for `tg-quest-engine` (UML layout coordinates and sketch notes are stripped cleanly).
-* **Export UML...** dropdown:
-  * **UML Diagram (.svg)** — vector SVG diagram of chapters, scene/ending cards, and edges (`<id>_uml.svg`).
-  * **Mermaid UML (.mmd)** — `flowchart LR` with chapter `subgraph` blocks and labeled transitions.
-  * **PlantUML (.puml)** — `@startuml ... @enduml` state diagram with chapter `package` blocks.
-  * **Studio Project (.studio.json)** — full Studio snapshot preserving UML coordinates, author notes, and sketch edges.
+* Add **Story Beats** and **Sticky Notes** and connect them with rough arrows.
+* Attach a note to any existing UML scene (`Linked UML Scene`) or click **Pull UML Snapshot** to bring UML scenes onto the board for annotation.
+* Click **Promote to UML Scene →** (or **Promote Path →**) to turn freeform beats into real compiled scenes in Tool 2.
 
-### Import
-Click **Import JSON / UML** and select a file — the format is detected automatically:
-* `*.json` — imports a `tg-quest-engine` quest JSON into both tools with auto-layout.
-* `*.studio.json` — restores a full Studio project with exact UML layout and notes.
-* `*.mmd` (Mermaid) or `*.puml` (PlantUML) — parses chapters (`subgraph` / `package`), nodes, and transitions onto the **Architect** canvas, ready to refine and sync via **To Logic Studio →**.
+---
+
+## 5. Import & Export (JSON & Interactive HTML UML)
+
+* **Export JSON**: compiles Tool 2 into clean `quests/<id>.json` for `tg-quest-engine`.
+* **Export UML...**:
+  * **Interactive UML (.html)** — standalone `quest_uml.html`-style interactive diagram (pan/zoom, chapters, scenes, endings, arrows) with embedded lossless project data so it can be **re-imported** back into Quest Studio!
+  * **UML Diagram (.svg)** — static vector diagram.
+  * **Mermaid UML (.mmd)** / **PlantUML (.puml)** — text UML diagrams.
+  * **Studio Project (.studio.json)** — full project snapshot including Tool 1 Storyboard & Notes.
+* **Import**: auto-detects `*.json`, `*.studio.json`, `*.html` (Interactive UML), `*.mmd`, and `*.puml`.

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quest Studio — Architect &amp; Logic Studio</title>
+  <title>Quest Studio — Storyboard &amp; Interactive UML Compiler</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -17,90 +17,121 @@
     </div>
 
     <div class="mode-tabs" role="tablist">
-      <button id="tabArchitect" class="mode-tab active" type="button">
-        <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 10.5 15m5-7.5L13.5 15"/></svg>
-        1. Architect (UML / Sketch)
+      <button id="tabBoard" class="mode-tab" type="button" title="Freeform human storyboard, sticky notes &amp; rough paths (never compiled directly)">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        1. Storyboard &amp; Notes
       </button>
-      <button id="tabLogic" class="mode-tab" type="button">
-        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/><path d="m16 15 2 2 4-4"/></svg>
-        2. Logic Studio (JSON Compiler)
+      <button id="tabUml" class="mode-tab active" type="button" title="Interactive UML diagram &amp; JSON compiler for tg-quest-engine">
+        <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 10.5 15m5-7.5L13.5 15"/></svg>
+        2. UML Quest Compiler
       </button>
     </div>
 
     <div class="topbar-actions">
-      <select id="questSelect" style="width: 195px;" title="Load quest from quests/">
+      <select id="questSelect" style="width: 185px;" title="Load quest from quests/">
         <option value="">Loading...</option>
       </select>
-      <button id="btnLoadQuest" type="button" title="Open selected quest">Open</button>
-      <button id="btnSaveDisk" class="success" type="button" title="Save to quests/*.json">Save to quests/</button>
+      <button id="btnLoadQuest" type="button">Open</button>
+      <button id="btnSaveDisk" class="success" type="button" title="Save compiled quest to quests/*.json (Ctrl+S)">Save</button>
       <div class="v-sep"></div>
       <button id="btnValidate" type="button">Validate</button>
-      <button id="btnRunSim" class="primary" type="button">Test in Engine</button>
+      <button id="btnRunSim" class="primary" type="button" title="Run in Engine Simulator (Ctrl+Enter)">Test</button>
+      <button id="btnGuide" class="warn" type="button" title="Detailed Guide &amp; Examples (?)">Guide (?)</button>
       <div class="v-sep"></div>
-      <button id="btnImportJson" type="button" title="Import quest JSON, .studio.json project, or UML (.mmd, .puml)">Import JSON / UML</button>
+      <button id="btnImportJson" type="button" title="Import Quest JSON, .studio.json, or UML (.mmd, .puml)">Import</button>
       <button id="btnExportJson" type="button" title="Export compiled JSON for tg-quest-engine">Export JSON</button>
       <select id="umlExportSelect" style="width: 155px;" title="Export UML diagram or Studio project">
         <option value="">Export UML...</option>
+        <option value="html">Interactive UML (.html)</option>
         <option value="svg">UML Diagram (.svg)</option>
         <option value="mmd">Mermaid UML (.mmd)</option>
         <option value="puml">PlantUML (.puml)</option>
         <option value="studio">Studio Project (.studio.json)</option>
       </select>
-      <input id="fileImportInput" type="file" accept=".json,.mmd,.puml,.txt" style="display:none">
+      <input id="fileImportInput" type="file" accept=".json,.html,.htm,.mmd,.puml,.txt" style="display:none">
     </div>
   </header>
 
   <main class="workspace">
-    <!-- TOOL 1: ARCHITECT (UML & HUMAN SKETCHING) -->
-    <section id="paneArchitect" class="view-pane active">
-      <aside class="arch-sidebar">
-        <div class="card-hdr">
-          <span>Sketch Inspector</span>
-          <button id="btnSyncToLogic" class="primary sm" type="button" title="Sync nodes and edges to Logic Studio">To Logic Studio &rarr;</button>
+    <!-- TOOL 1: FREEFORM HUMAN STORYBOARD & NOTES (NON-COMPILED OVERLAY) -->
+    <section id="paneBoard" class="view-pane">
+      <div id="boardCanvasWrap" class="canvas-wrap">
+        <div class="canvas-toolbar">
+          <button id="btnBoardAddBeat" class="sm" type="button">+ Story Beat</button>
+          <button id="btnBoardAddNote" class="sm warn" type="button">+ Sticky Note</button>
+          <button id="btnBoardLinkMode" class="sm" type="button">Link Mode: Off</button>
+          <button id="btnBoardPullUml" class="sm" type="button" title="Import UML nodes as reference cards">Pull UML Snapshot</button>
+          <button id="btnBoardCenter" class="sm" type="button">Center</button>
         </div>
-        <button id="btnSyncFromLogic" class="sm" type="button" title="Refresh graph from Logic Studio">&larr; Sync from Logic Studio</button>
-        <div id="archInspector" class="subcard">
-          <div style="color:var(--muted)">Select a node on the canvas or create a new scene / ending block.</div>
+        <div id="boardViewport" class="canvas-viewport">
+          <svg id="boardSvg" class="canvas-svg"></svg>
+          <div id="boardNodesLayer"></div>
         </div>
-
-        <div class="card-hdr" style="margin-top:4px;">
-          <span>Chapters</span>
-          <button id="btnArchAddChapter" class="sm" type="button">+ Chapter</button>
-        </div>
-        <div id="archChaptersList" style="display:flex;flex-direction:column;gap:6px;"></div>
-      </aside>
-
-      <div id="archCanvasWrap" class="arch-canvas-wrap">
-        <div class="arch-toolbar">
-          <button id="btnArchAddScene" class="sm" type="button">+ Scene</button>
-          <button id="btnArchAddEnding" class="sm danger" type="button">+ Ending / Fail</button>
-          <button id="btnArchLinkMode" class="sm" type="button">Link Mode: Off</button>
-          <button id="btnArchAutoLayout" class="sm" type="button">Auto-Layout</button>
-          <button id="btnArchCenter" class="sm" type="button">Center</button>
-        </div>
-        <div id="archViewport" class="arch-viewport">
-          <div id="archChaptersLayer"></div>
-          <svg id="archSvg" class="arch-svg"></svg>
-          <div id="archNodesLayer"></div>
+        <div class="hotkey-hud">
+          <span><strong>Human Layer</strong> (freeform notes &amp; rough ideas — never compiled directly)</span>
+          <span><kbd>Click</kbd> edit</span>
+          <span><kbd>Del</kbd> delete</span>
         </div>
       </div>
+
+      <aside class="inspector-pane" style="width:340px;">
+        <div class="inspector-hdr">
+          <span>Storyboard Inspector</span>
+          <button id="btnBoardPromoteAll" class="sm primary" type="button" title="Convert linked Story Beats into Scenes in UML Compiler">Promote Path &rarr;</button>
+        </div>
+        <div id="boardInspector" class="inspector-body">
+          <div style="color:var(--muted)">Create freeform Story Beats and Sticky Notes to brainstorm routes or leave comments on UML scenes.</div>
+        </div>
+      </aside>
     </section>
 
-    <!-- TOOL 2: LOGIC STUDIO (NO-CODE + PYTHON + JSON COMPILER) -->
-    <section id="paneLogic" class="view-pane">
-      <aside class="logic-nav">
-        <div class="logic-nav-head">
-          <input id="logicSearch" type="text" placeholder="Search scene or ending...">
+    <!-- TOOL 2: INTERACTIVE UML QUEST COMPILER -->
+    <section id="paneUml" class="view-pane active">
+      <aside class="left-mini-nav">
+        <div class="left-mini-head">
+          <input id="umlSearch" type="text" placeholder="Filter scenes / endings...">
           <div class="row">
-            <button id="btnLogicAddScene" class="sm col" type="button">+ Scene</button>
-            <button id="btnLogicAddEnding" class="sm danger col" type="button">+ Ending</button>
+            <button id="btnUmlAddScene" class="sm col" type="button" title="Shortcut: S or N">+ Scene</button>
+            <button id="btnUmlAddEnding" class="sm danger col" type="button" title="Shortcut: E">+ Ending</button>
           </div>
-          <button id="btnLogicMeta" class="sm" type="button">Quest Settings &amp; Variables</button>
+          <button id="btnUmlMeta" class="sm" type="button">Quest Settings &amp; Vars</button>
         </div>
-        <div id="logicNavList" class="logic-nav-list"></div>
+        <div id="umlNavList" class="left-mini-list"></div>
       </aside>
 
-      <section id="logicEditor" class="logic-editor"></section>
+      <div id="umlCanvasWrap" class="canvas-wrap">
+        <div class="canvas-toolbar">
+          <button id="btnCanvasScene" class="sm" type="button" title="Hotkey: S">+ Scene (S)</button>
+          <button id="btnCanvasEnding" class="sm danger" type="button" title="Hotkey: E">+ Ending (E)</button>
+          <button id="btnCanvasChapter" class="sm" type="button" title="Hotkey: C">+ Chapter (C)</button>
+          <button id="btnCanvasLink" class="sm" type="button" title="Hotkey: L">Link Mode (L)</button>
+          <button id="btnCanvasAutoLayout" class="sm" type="button" title="Hotkey: A">Auto-Layout (A)</button>
+          <button id="btnCanvasCenter" class="sm" type="button" title="Hotkey: 0">Center (0)</button>
+        </div>
+        <div id="umlViewport" class="canvas-viewport">
+          <div id="umlChaptersLayer"></div>
+          <svg id="umlSvg" class="canvas-svg"></svg>
+          <div id="umlNodesLayer"></div>
+        </div>
+        <div class="hotkey-hud">
+          <span><kbd>Click Node/Edge</kbd> edit</span>
+          <span><kbd>S</kbd> scene</span>
+          <span><kbd>E</kbd> ending</span>
+          <span><kbd>C</kbd> chapter</span>
+          <span><kbd>L</kbd> link</span>
+          <span><kbd>A</kbd> layout</span>
+          <span><kbd>Del</kbd> delete</span>
+          <span><kbd>?</kbd> guide</span>
+        </div>
+      </div>
+
+      <aside class="inspector-pane">
+        <div class="inspector-hdr">
+          <span id="umlInspectorTitle">UML Inspector</span>
+          <button id="btnInspectorMeta" class="sm" type="button">Settings</button>
+        </div>
+        <div id="umlInspectorBody" class="inspector-body"></div>
+      </aside>
     </section>
 
     <!-- RIGHT SIMULATOR DRAWER -->
@@ -113,15 +144,89 @@
         </div>
       </div>
       <div id="simBody" class="sim-body">
-        <div style="color:var(--muted)">Click "Test in Engine" to run the current project in QuestEngine.</div>
+        <div style="color:var(--muted)">Click "Test" to run the compiled quest in QuestEngine.</div>
       </div>
     </aside>
   </main>
 
   <footer class="status-bar">
-    <div id="statusLeft">Ready</div>
+    <div id="statusLeft">Ready — click any node or transition arrow on the UML diagram to edit it.</div>
     <div id="statusRight">Scenes: 0 | Endings: 0 | Chapters: 0</div>
   </footer>
+</div>
+
+<!-- BUILT-IN DETAILED GUIDE & EXAMPLES MODAL -->
+<div id="guideModal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <span>Quest Studio Guide &amp; Examples</span>
+      <div class="row">
+        <button id="btnGuideLoadExample" class="sm primary" type="button">Load Example Quest</button>
+        <button id="btnGuideClose" class="sm" type="button">Close (Esc)</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="guide-grid">
+        <div class="card">
+          <div class="card-hdr"><span>1. Two-Layer Workflow</span></div>
+          <div>
+            <strong>Tab 1: Storyboard &amp; Notes (Human Layer)</strong><br>
+            Freeform brainstorming canvas. Add <em>Story Beats</em>, <em>Sticky Notes</em>, and rough arrows without worrying about JSON syntax. Only this layer holds personal notes — it is <strong>never</strong> compiled into <code>quests/*.json</code>. Use <strong>Promote &rarr;</strong> to turn any beat or path into real scenes in Tool 2.
+          </div>
+          <div>
+            <strong>Tab 2: UML Quest Compiler (Engine Layer)</strong><br>
+            The live interactive UML diagram that compiles to <code>tg-quest-engine</code>. Click any <strong>Scene</strong>, <strong>Ending</strong>, <strong>Chapter header</strong>, or <strong>Transition arrow/pill</strong> directly on the diagram to edit text, choices, flags, and conditions.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr"><span>2. Keyboard Shortcuts (UML Canvas)</span></div>
+          <div><kbd>S</kbd> or <kbd>N</kbd> — Create new Scene at viewport center</div>
+          <div><kbd>E</kbd> — Create new Ending / Fail node</div>
+          <div><kbd>C</kbd> — Create new Chapter group</div>
+          <div><kbd>L</kbd> — Toggle Link Mode (click source scene &rarr; target node to create a choice button + arrow)</div>
+          <div><kbd>A</kbd> — Auto-Layout all chapters, scenes &amp; endings</div>
+          <div><kbd>0</kbd> or <kbd>F</kbd> — Center / reset canvas pan &amp; zoom</div>
+          <div><kbd>Delete</kbd> / <kbd>Backspace</kbd> — Delete selected node or transition rule</div>
+          <div><kbd>Ctrl+S</kbd> — Save compiled quest to <code>quests/&lt;id&gt;.json</code></div>
+          <div><kbd>Ctrl+Enter</kbd> — Run Engine Simulator</div>
+          <div><kbd>?</kbd> — Open this Guide</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr"><span>3. Editing Transitions Directly on the UML Diagram</span></div>
+        <div>
+          Click any <strong>arrow</strong> or its <strong>label pill</strong> on the UML diagram to open the <strong>Transition / Choice Inspector</strong>:
+          <ul style="margin:6px 0 0 18px;padding:0;">
+            <li><strong>Choice Button Text:</strong> The exact text shown on the Telegram <code>ReplyKeyboardMarkup</code> button (auto-wrapped cleanly into 2 lines when long).</li>
+            <li><strong>Flag Actions (<code>actions</code>):</strong> Use the <strong>No-Code Builder</strong> (<code>=</code>, <code>+=</code>, <code>-=</code>, <code>Toggle</code>) or click <strong>Py</strong> for arbitrary Python like <code>state['karma'] = max(0, state['karma'] - 1)</code>.</li>
+            <li><strong>Branch Conditions (<code>logic</code>):</strong> Switch between <strong>Default</strong> (fallback), <strong>Builder</strong> (<code>==</code>, <code>!=</code>, <code>&gt;=</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&lt;</code>), <strong>Random %</strong> slider, or <strong>Python</strong> expression.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr"><span>4. Logic &amp; JSON Examples</span></div>
+        <div class="guide-grid">
+          <div>
+            <strong>Conditional Text + State Check</strong>
+<pre>"text": [
+  { "condition": "state['has_key'] == True", "value": "You unlock the heavy door." },
+  { "default": true, "value": "The door is locked tight." }
+]</pre>
+          </div>
+          <div>
+            <strong>Random Branch + Ending Fail</strong>
+<pre>"logic": [
+  { "condition": "random.random() &lt; 0.30", "next": "secret_room" },
+  { "default": true, "ending": "You slipped!", "ending_id": "end_slip" }
+]</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script src="/app.js"></script>
