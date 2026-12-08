@@ -267,8 +267,12 @@ class QuestEngineTestSuite(unittest.TestCase):
         import types
 
         # 1. Verify console_bot.py end-to-end via stdin script (toilet -> die -> auto rollback -> [f] return to fail -> status -> endings -> quit)
+        import shutil
+        smoke_quests_dir = os.path.join(self.tmpdir.name, "smoke_quests")
+        os.makedirs(smoke_quests_dir, exist_ok=True)
+        shutil.copy2(os.path.join(self.quests_dir, "quest.json"), os.path.join(smoke_quests_dir, "quest.json"))
         env = os.environ.copy()
-        env["QUESTS_DIR"] = self.quests_dir
+        env["QUESTS_DIR"] = smoke_quests_dir
         env["QUEST_DB_PATH"] = os.path.join(self.tmpdir.name, "cli_test.db")
         cli_input = "3\n1\nf\ns\ne\nq\n"
         proc = subprocess.run(
@@ -385,7 +389,7 @@ class QuestEngineTestSuite(unittest.TestCase):
 
         saved_env = {k: os.environ.get(k) for k in ("BOT_TOKEN", "QUESTS_DIR", "QUEST_DB_PATH", "QUEST_SYNC_DELETE")}
         os.environ["BOT_TOKEN"] = "123:TEST"
-        os.environ["QUESTS_DIR"] = self.quests_dir
+        os.environ["QUESTS_DIR"] = smoke_quests_dir
         os.environ["QUEST_DB_PATH"] = os.path.join(self.tmpdir.name, "tg_test.db")
         os.environ["QUEST_SYNC_DELETE"] = "1"
         orig_telebot = sys.modules.get("telebot")
