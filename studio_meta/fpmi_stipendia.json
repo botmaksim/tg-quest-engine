@@ -1,0 +1,341 @@
+{
+  "subgroups": [
+    {
+      "id": "sg_p0_morning",
+      "chapterId": "P0",
+      "tone": 0,
+      "title": "Утро: причины провала",
+      "scenes": [
+        "P0_0",
+        "P0_1a",
+        "P0_1b",
+        "P0_1c"
+      ]
+    },
+    {
+      "id": "sg_p0_panic",
+      "chapterId": "P0",
+      "tone": 2,
+      "title": "Паника и сбор вещей",
+      "scenes": [
+        "P0_2",
+        "P0_3",
+        "P0_4"
+      ]
+    },
+    {
+      "id": "sg_k1_dorm",
+      "chapterId": "K1",
+      "tone": 0,
+      "title": "Заведка и общага 6-ка",
+      "scenes": [
+        "K1_1",
+        "K1_2",
+        "K1_3a",
+        "K1_3b",
+        "K1_3c",
+        "K1_4a",
+        "K1_4b"
+      ]
+    },
+    {
+      "id": "sg_k1_classes",
+      "chapterId": "K1",
+      "tone": 1,
+      "title": "Обед и пары ФПМИ",
+      "scenes": [
+        "K1_5a",
+        "K1_5b",
+        "K1_5c",
+        "K1_6"
+      ]
+    },
+    {
+      "id": "sg_k1_evening",
+      "chapterId": "K1",
+      "tone": 2,
+      "title": "Вечер: разборки и ректор",
+      "scenes": [
+        "K1_7a",
+        "K1_7b",
+        "K1_7c",
+        "K1_8"
+      ]
+    },
+    {
+      "id": "sg_k2_prep",
+      "chapterId": "K2",
+      "tone": 0,
+      "title": "Подготовка к капустнику",
+      "scenes": [
+        "K2_1a",
+        "K2_1b",
+        "K2_1c",
+        "K2_1d",
+        "K2_2",
+        "K2_3a",
+        "K2_3"
+      ]
+    },
+    {
+      "id": "sg_k2_show",
+      "chapterId": "K2",
+      "tone": 2,
+      "title": "Шоу и банкет ФПМИ",
+      "scenes": [
+        "K2_4",
+        "K2_5a",
+        "K2_5b",
+        "K2_5c",
+        "K2_5d"
+      ]
+    },
+    {
+      "id": "sg_k2_night",
+      "chapterId": "K2",
+      "tone": 4,
+      "title": "Ночь, милиция и выбор пути",
+      "scenes": [
+        "K2_6",
+        "K2_6b",
+        "K2_7",
+        "K2_7b",
+        "K2_8"
+      ]
+    },
+    {
+      "id": "sg_k3_kr",
+      "chapterId": "K3",
+      "tone": 0,
+      "title": "Рут: Научка и КР",
+      "scenes": [
+        "K3_KR_1",
+        "K3_KR_2",
+        "K3_KR_3",
+        "K3_KR_4a",
+        "K3_KR_5a",
+        "K3_KR_4b",
+        "K3_KR_5b",
+        "K3_KR_6",
+        "K3_KR_7"
+      ]
+    },
+    {
+      "id": "sg_k3_it",
+      "chapterId": "K3",
+      "tone": 1,
+      "title": "Рут: ИТ и Инновайз",
+      "scenes": [
+        "K3_IT_1",
+        "K3_IT_2",
+        "K3_IT_3",
+        "K3_IT_4a",
+        "K3_IT_5a",
+        "K3_IT_4b",
+        "K3_IT_5b",
+        "K3_IT_6",
+        "K3_IT_7"
+      ]
+    },
+    {
+      "id": "sg_k3_tem",
+      "chapterId": "K3",
+      "tone": 2,
+      "title": "Рут: Темки Старшака",
+      "scenes": [
+        "K3_Tem_1",
+        "K3_Tem_2",
+        "K3_Tem_3",
+        "K3_Tem_4a",
+        "K3_Tem_5a",
+        "K3_Tem_4b",
+        "K3_Tem_5b",
+        "K3_Tem_6",
+        "K3_Tem_7"
+      ]
+    },
+    {
+      "id": "sg_k3_brsm",
+      "chapterId": "K3",
+      "tone": 4,
+      "title": "Рут: Профком и БРСМ",
+      "scenes": [
+        "K3_BRSM_1",
+        "K3_BRSM_2",
+        "K3_BRSM_3",
+        "K3_BRSM_4a",
+        "K3_BRSM_5a",
+        "K3_BRSM_4b",
+        "K3_BRSM_5b",
+        "K3_BRSM_6",
+        "K3_BRSM_7"
+      ]
+    },
+    {
+      "id": "sg_k3_mil",
+      "chapterId": "K3",
+      "tone": 5,
+      "title": "Рут: Военная кафедра",
+      "scenes": [
+        "K3_Mil_1",
+        "K3_Mil_2",
+        "K3_Mil_3",
+        "K3_Mil_4a",
+        "K3_Mil_5a",
+        "K3_Mil_4b",
+        "K3_Mil_5b",
+        "K3_Mil_6",
+        "K3_Mil_7"
+      ]
+    },
+    {
+      "id": "sg_k4_good",
+      "chapterId": "K4",
+      "tone": 1,
+      "title": "Хороший путь: Подготовка",
+      "scenes": [
+        "K4_1_Good",
+        "K4_2",
+        "K4_3a",
+        "K4_3b",
+        "K4_3_Merge",
+        "K4_4a",
+        "K4_4b",
+        "K4_5"
+      ]
+    },
+    {
+      "id": "sg_k4_secret",
+      "chapterId": "K4",
+      "tone": 5,
+      "title": "Секретка: Хак и КГК",
+      "scenes": [
+        "K4_Secret_1",
+        "K4_Secret_2"
+      ]
+    },
+    {
+      "id": "sg_k4_bad",
+      "chapterId": "K4",
+      "tone": 3,
+      "title": "Подполье Лузеров",
+      "scenes": [
+        "K4_BadA_1",
+        "K4_BadA_2",
+        "K4_BadB_1",
+        "K4_BadB_2",
+        "K4_BadC_1",
+        "K4_BadC_2",
+        "K4_BadD_1",
+        "K4_BadD_2",
+        "K4_Bad_Collab"
+      ]
+    },
+    {
+      "id": "sg_k4_drunk_svo",
+      "chapterId": "K4",
+      "tone": 2,
+      "title": "Запой и Секретка СВО",
+      "scenes": [
+        "K4_Drunk_1",
+        "K4_Drunk_2",
+        "K4_Drunk_2b",
+        "K4_End_Drunk",
+        "K4_Secret_SVO_1",
+        "K4_Secret_SVO_2a",
+        "K4_Secret_SVO_2",
+        "K4_End_SVO"
+      ]
+    },
+    {
+      "id": "sg_k5_good",
+      "chapterId": "K5",
+      "tone": 1,
+      "title": "Основной штурм ГК",
+      "scenes": [
+        "K5_1_Good",
+        "K5_1_Mil",
+        "K5_2",
+        "K5_2b",
+        "K5_3a",
+        "K5_4a",
+        "K5_5a",
+        "K5_3b",
+        "K5_4b",
+        "K5_5b"
+      ]
+    },
+    {
+      "id": "sg_k5_bad",
+      "chapterId": "K5",
+      "tone": 3,
+      "title": "Рут Лузеров: Вентиляция и Бунт",
+      "scenes": [
+        "K5_1_Guard",
+        "K5_1_Courier",
+        "K5_1_Hobo",
+        "K5_1_Psycho",
+        "K5_Bad_1",
+        "K5_Bad_2a",
+        "K5_Bad_2b",
+        "K5_Bad_3a",
+        "K5_Bad_3b",
+        "K5_Bad_4"
+      ]
+    },
+    {
+      "id": "sg_k5_climax",
+      "chapterId": "K5",
+      "tone": 5,
+      "title": "Кульминация и Секретка ГК",
+      "scenes": [
+        "K5_6",
+        "K5_6b",
+        "K5_7",
+        "K5_8_Secret_1",
+        "K5_8_Secret_2"
+      ]
+    },
+    {
+      "id": "sg_p6_hub",
+      "chapterId": "P6",
+      "tone": 0,
+      "title": "Развилка и Финал",
+      "scenes": [
+        "P6_1",
+        "P6_3"
+      ]
+    },
+    {
+      "id": "sg_p6_good",
+      "chapterId": "P6",
+      "tone": 1,
+      "title": "Победы и Секретные финалы",
+      "scenes": [
+        "P6_Good_KR",
+        "P6_Good_IT",
+        "P6_Good_Tem",
+        "P6_Good_BRSM",
+        "P6_Good_Mil",
+        "P6_True_Shadow",
+        "P6_True_Hero"
+      ]
+    },
+    {
+      "id": "sg_p6_bad",
+      "chapterId": "P6",
+      "tone": 3,
+      "title": "Лузер-концовки",
+      "scenes": [
+        "P6_Bad_Guard",
+        "P6_Bad_Courier",
+        "P6_Bad_Hobo",
+        "P6_Bad_Psycho",
+        "P6_Bad_Coalition"
+      ]
+    }
+  ],
+  "hiddenInfluenceFrom": {
+    "P0_0": true
+  }
+}
