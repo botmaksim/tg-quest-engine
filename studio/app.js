@@ -616,6 +616,11 @@
         my = topY + 12;
       }
       const selected = isEdgeSelected(e);
+      const selNodeId = (state.uml.selection.type === 'scene' || state.uml.selection.type === 'ending') ? state.uml.selection.id : null;
+      const isOut = selNodeId && e.from === selNodeId;
+      const isIn = selNodeId && e.to === selNodeId;
+      const isConnected = isOut || isIn;
+      const dimCls = selNodeId && !isConnected ? 'dimmed' : '';
 
       const selectThisEdge = (ev) => {
         ev.stopPropagation();
@@ -630,7 +635,7 @@
 
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', d);
-      path.setAttribute('class', `uml-edge ${e.isVictory ? 'to-victory' : e.isEnding ? 'to-ending' : ''} ${selected ? 'selected' : ''}`);
+      path.setAttribute('class', `uml-edge ${e.isVictory ? 'to-victory' : e.isEnding ? 'to-ending' : ''} ${selected ? 'selected' : ''} ${isOut ? 'connected-out' : ''} ${isIn ? 'connected-in' : ''} ${dimCls}`);
       path.setAttribute('marker-end', 'url(#umlArr)');
 
       svg.appendChild(hit);
@@ -639,7 +644,7 @@
       const shortLbl = e.label.length > 22 ? e.label.slice(0, 21) + '…' : e.label;
       const w = Math.max(56, shortLbl.length * 6.5 + 14);
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      g.setAttribute('class', `edge-pill ${selected ? 'selected' : ''}`);
+      g.setAttribute('class', `edge-pill ${selected ? 'selected' : ''} ${isConnected ? 'connected' : ''} ${dimCls}`);
       g.innerHTML = `<rect x="${mx - w / 2}" y="${my - 10}" width="${w}" height="20"></rect><text x="${mx}" y="${my}">${escHtml(shortLbl)}</text>`;
       g.addEventListener('click', selectThisEdge);
       pillNodes.push(g);
