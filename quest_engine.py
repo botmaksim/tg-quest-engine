@@ -59,21 +59,37 @@ def eval_condition(condition: str, state: dict[str, Any], quest_data: dict[str, 
         return False
 
 
+def split_text_messages(raw_value: Any) -> list[str]:
+    """Splits a text value (list of parts or '---'-delimited string) into sequential messages."""
+    if isinstance(raw_value, list):
+        return [str(p).strip() for p in raw_value if str(p).strip()]
+    txt = str(raw_value or "")
+    if "\n---\n" in txt:
+        return [part.strip() for part in txt.split("\n---\n") if part.strip()]
+    return [txt] if txt else []
+
+
 def eval_text_match(text_block: Any, state: dict[str, Any], quest_data: dict[str, Any] | None = None) -> tuple[str, dict[str, Any] | None]:
     """Returns evaluated text and the matched rule dict (if text_block is conditional)."""
     if isinstance(text_block, str):
         return text_block, None
     if isinstance(text_block, list):
+        if text_block and all(isinstance(x, str) for x in text_block):
+            return "\n\n".join(x for x in text_block if x.strip()), {"value": text_block}
         for item in text_block:
             if not isinstance(item, dict):
                 continue
             condition = item.get("condition")
             if condition:
                 if eval_condition(condition, state, quest_data):
-                    return str(item.get("value", "")), item
+                    raw_val = item.get("value", "")
+                    joined = "\n\n".join(split_text_messages(raw_val)) if isinstance(raw_val, list) else str(raw_val)
+                    return joined, item
                 continue
             if item.get("default"):
-                return str(item.get("value", "")), item
+                raw_val = item.get("value", "")
+                joined = "\n\n".join(split_text_messages(raw_val)) if isinstance(raw_val, list) else str(raw_val)
+                return joined, item
     return "", None
 
 
@@ -487,6 +503,7 @@ class SceneView:
     can_return_to_fail: bool = False
     fail_scene_id: str = ""
     missing_scene: bool = False
+    messages: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -721,6 +738,10 @@ class QuestEngine:
 
         scene_info = scenes[scene_id]
         text, matched_item = eval_text_match(scene_info.get("text", ""), state, qdef.data)
+        raw_val = matched_item.get("value", text) if isinstance(matched_item, dict) else text
+        scene_messages = split_text_messages(raw_val)
+        if not scene_messages and text:
+            scene_messages = [text]
 
         options_out: list[tuple[int, str]] = []
         for idx, opt in enumerate(scene_info.get("options", [])):
@@ -756,6 +777,7 @@ class QuestEngine:
             can_step_back=bool(rec["step_history"]),
             can_return_to_fail=can_fail_return,
             fail_scene_id=fail_scene_id,
+            messages=scene_messages,
         )
 
     def choose_option(self, user_id: str | int, scene_id: str, opt_idx: int, quest_id: str | None = None) -> ChoiceResult:
@@ -840,8 +862,14 @@ class QuestEngine:
         exec_actions(matched_block.get("actions"), state, qdef.data)
 
         messages: list[str] = []
-        if "message" in matched_block and matched_block["message"]:
-            messages.append(eval_text(matched_block["message"], state, qdef.data))
+        for msg_key in ("message", "transition_text"):
+            if matched_block.get(msg_key):
+                messages.extend(split_text_messages(eval_text(matched_block[msg_key], state, qdef.data)))
+        if isinstance(matched_block.get("messages"), list):
+            for m in matched_block["messages"]:
+                txt_m = eval_text(m, state, qdef.data)
+                if txt_m:
+                    messages.extend(split_text_messages(txt_m))
 
         sticker = matched_block.get("sticker")
 

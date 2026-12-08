@@ -160,7 +160,12 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
         send_chapter_splash(chat_id, view.chapter_title)
 
     kb = _build_scene_reply_keyboard(view)
-    _send_chunked(chat_id, _esc(view.text), reply_markup=kb)
+    msgs = [m for m in (getattr(view, "messages", None) or [view.text]) if str(m).strip()]
+    if not msgs:
+        msgs = [view.text]
+    for part in msgs[:-1]:
+        _send_chunked(chat_id, _esc(part))
+    _send_chunked(chat_id, _esc(msgs[-1]), reply_markup=kb)
 
 
 def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:

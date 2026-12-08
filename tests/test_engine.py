@@ -80,11 +80,16 @@ class QuestEngineTestSuite(unittest.TestCase):
         self.assertEqual(self.engine.choose_option(uid, "scene_1", 2).scene_view.scene_id, "scene_2")
         self.assertEqual(self.engine.choose_option(uid, "scene_2", 1).scene_view.scene_id, "scene_3_1")
         self.assertEqual(self.engine.choose_option(uid, "scene_3_1", 2).scene_view.scene_id, "scene_3_2")
-        self.assertEqual(self.engine.choose_option(uid, "scene_3_2", 2).scene_view.scene_id, "scene_4_choice")
+        r_eat = self.engine.choose_option(uid, "scene_3_2", 2)
+        self.assertTrue(r_eat.chapter_changed)
+        self.assertEqual(r_eat.scene_view.scene_id, "scene_4_choice")
+        self.assertEqual(r_eat.scene_view.chapter_id, "ch2")
+        self.assertEqual(len(r_eat.messages), 1)
+        self.assertIn("Ленинградских обоев", r_eat.messages[0])
 
-        # Enter Ch2 on mic path
+        # Stay in Ch2 on mic path
         r_mic = self.engine.choose_option(uid, "scene_4_choice", 1)
-        self.assertTrue(r_mic.chapter_changed)
+        self.assertFalse(r_mic.chapter_changed)
         self.assertEqual(r_mic.scene_view.scene_id, "mic_1")
         self.assertEqual(r_mic.scene_view.chapter_id, "ch2")
 
