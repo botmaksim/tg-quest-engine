@@ -275,7 +275,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                         catalog.setdefault(eid, {
                             "id": eid, "title": etitle, "text": item_text, "sticker": item.get("sticker", ""),
                             "image": item.get("image", ""),
-                            "is_victory": True, "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
+                            "is_victory": bool(item.get("is_victory", True)), "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
                         })
                         registered_variants = True
             if not registered_variants:
@@ -289,7 +289,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                 catalog.setdefault(eid, {
                     "id": eid, "title": etitle, "text": default_text, "sticker": sdata.get("sticker", ""),
                     "image": sdata.get("image", ""),
-                    "is_victory": True, "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
+                    "is_victory": bool(sdata.get("is_victory", True)), "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
                 })
 
         for opt in sdata.get("options", []):
