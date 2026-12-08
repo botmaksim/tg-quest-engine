@@ -306,8 +306,9 @@ def send_main_menu(chat_id: int, quest_id: str | None = None, edit_message_id: i
         return
     qdef = engine.quests[qid]
     markup = InlineKeyboardMarkup(row_width=1)
+    if engine.get_show_continue(chat_id):
+        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
     markup.add(
-        InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
         InlineKeyboardButton("📖 Chapters", callback_data="rb|ch_menu"),
         InlineKeyboardButton("🏆 Endings", callback_data="end_menu"),
         InlineKeyboardButton("⚙️ Settings", callback_data="show|settings"),
@@ -330,6 +331,7 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
     if not edit_message_id:
         _hide_reply_keyboard(chat_id)
     mode = engine.get_save_mode(chat_id)
+    show_cont = engine.get_show_continue(chat_id)
     modes = [
         ("full", "💬 Keep full history"),
         ("endings_only", "🏆 Keep endings"),
@@ -339,16 +341,20 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
     for key, label in modes:
         prefix = "• " if mode == key else ""
         markup.add(InlineKeyboardButton(f"{prefix}{label}", callback_data=f"set_save|{key}"))
-    markup.add(
-        InlineKeyboardButton("↩️ Menu", callback_data="show|menu"),
-        InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
+    markup.row(
+        InlineKeyboardButton(f"{'• ' if show_cont else ''}▶️ Show Continue", callback_data="set_cont|1"),
+        InlineKeyboardButton(f"{'• ' if not show_cont else ''}🚫 Hide Continue", callback_data="set_cont|0"),
     )
+    markup.add(InlineKeyboardButton("↩️ Menu", callback_data="show|menu"))
+    if show_cont:
+        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
     desc = {
         "full": "All scene messages, choices, and endings stay in chat.",
         "endings_only": "Deletes previous scene/choice messages on each step; keeps unlocked endings in chat.",
         "none": "Deletes previous messages and clears endings on the next choice or restart.",
     }.get(mode, "")
-    body = f"⚙️ <b>Settings</b>\n\nChat history mode: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}"
+    cont_state = "Shown in menus" if show_cont else "Hidden from menus"
+    body = f"⚙️ <b>Settings</b>\n\nChat history: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}\n\nContinue button: <b>{cont_state}</b>"
     if edit_message_id:
         try:
             _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
@@ -379,7 +385,8 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
             markup.add(InlineKeyboardButton(label, callback_data=f"rb|ch|{ch['id']}"))
         else:
             lines.append(f"🔒 {_esc(ch['title'])}")
-    markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+    if engine.get_show_continue(chat_id):
+        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
 
     text = "\n".join(lines).strip()
     if edit_message_id:
@@ -425,7 +432,8 @@ def send_endings_summary(
             )
         if info["unlocked_items"]:
             markup.add(InlineKeyboardButton("🏆 All unlocked", callback_data="end_ch|all|0"))
-        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        if engine.get_show_continue(chat_id):
+            markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
         body = f"{header}\n\nChoose a chapter:"
         if edit_message_id:
             try:
@@ -449,7 +457,8 @@ def send_endings_summary(
         markup = InlineKeyboardMarkup(row_width=1)
         if len(chapters) > 1:
             markup.add(InlineKeyboardButton("↩️ Chapters", callback_data="end_menu"))
-        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        if engine.get_show_continue(chat_id):
+            markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
         sub = f"📖 <b>{_esc(ch_title)}</b>\n\n" if ch_title else ""
         text = f"{header}\n{sub}No endings unlocked here yet."
         if edit_message_id:
@@ -494,7 +503,8 @@ def send_endings_summary(
 
     if len(chapters) > 1:
         markup.add(InlineKeyboardButton("↩️ Chapters", callback_data="end_menu"))
-    markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+    if engine.get_show_continue(chat_id):
+        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
 
     body = "\n".join(lines)
     if edit_message_id:
@@ -637,6 +647,7 @@ def cmd_endings(message):
         or call.data.startswith("end_ch|")
         or call.data.startswith("end_view|")
         or call.data.startswith("set_save|")
+        or call.data.startswith("set_cont|")
         or call.data in {"restart", "resume_quest", "show|choose", "show|menu", "show|settings", "end_menu"}
     )
 )
@@ -684,10 +695,9 @@ def handle_callback(call):
             return
         body = f"🏆 <b>{_esc(detail['title'])}</b>\n\n{_esc(detail['text'])}" if detail.get("text") else f"🏆 <b>{_esc(detail['title'])}</b>"
         markup = InlineKeyboardMarkup(row_width=1)
-        markup.add(
-            InlineKeyboardButton("↩️ Back to endings", callback_data=back_cb),
-            InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
-        )
+        markup.add(InlineKeyboardButton("↩️ Back to endings", callback_data=back_cb))
+        if engine.get_show_continue(chat_id):
+            markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
         if detail.get("image"):
             _send_image(chat_id, detail["image"])
         if detail.get("sticker"):
@@ -719,6 +729,13 @@ def handle_callback(call):
         _safe_answer(call.id)
         mode = data.split("|", 1)[1]
         engine.set_save_mode(chat_id, mode)
+        send_settings_menu(chat_id, edit_message_id=msg_id)
+        return
+
+    if data.startswith("set_cont|"):
+        _safe_answer(call.id)
+        show = data.split("|", 1)[1] == "1"
+        engine.set_show_continue(chat_id, show)
         send_settings_menu(chat_id, edit_message_id=msg_id)
         return
 
