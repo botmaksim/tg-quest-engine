@@ -1,8 +1,8 @@
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'tg_quest_studio_v2';
-  const STORAGE_DIRTY_KEY = 'tg_quest_studio_dirty_v2';
+  const STORAGE_KEY = 'tg_quest_studio_v3';
+  const STORAGE_DIRTY_KEY = 'tg_quest_studio_dirty_v3';
 
   const state = {
     dirty: false,
@@ -224,9 +224,9 @@
     if (proj.scenes[id]) {
       const sc = proj.scenes[id];
       const n = (sc.options || []).length;
-      return 112 + Math.min(n, 4) * 26 + (n > 4 ? 16 : 0) + (sc.is_ending && sc.sticker ? 20 : 0);
+      return 118 + Math.min(n, 4) * 26 + (n > 4 ? 16 : 0) + (sc.is_ending && sc.sticker ? 22 : 0);
     }
-    return proj.endings[id] && proj.endings[id].sticker ? 132 : 115;
+    return proj.endings[id] && proj.endings[id].sticker ? 142 : 124;
   }
 
   function getStartSceneId(proj) {
@@ -347,9 +347,9 @@
     normalizeProjectMeta(proj);
     const layout = proj.layout || {};
     const chapters = proj.chapters.length ? proj.chapters : [{ id: '_all', title: 'All Scenes', scenes: Object.keys(proj.scenes) }];
-    const COL_STEP = 410;
-    const ROW_GAP = 56;
-    const SUBGROUP_GAP = 64;
+    const COL_STEP = 435;
+    const ROW_GAP = 60;
+    const SUBGROUP_GAP = 66;
     const CHAPTER_GAP = 98;
     let yCursor = 80;
 
@@ -864,8 +864,7 @@
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>
           <span style="display:inline-flex;align-items:center;gap:4px;flex:none;">${infBadge}${pill}</span>
         </div>
-        <div class="uml-node-body">${escHtml(txt)}</div>
-        ${sc.is_ending && sc.sticker ? `<div style="padding:0 10px 6px;">${renderNodeStickerBadge(sc.sticker)}</div>` : ''}
+        <div class="uml-node-body">${escHtml(txt)}${sc.is_ending ? renderNodeStickerBadge(sc.sticker) : ''}</div>
         ${(sc.options || []).length ? `<div class="uml-node-opts">${optChips}${more}</div>` : ''}
         <div class="uml-port" title="Click or drag to link to another node"></div>
       `;
@@ -910,8 +909,7 @@
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(e.ending_title || eid)}</span>
           <span class="nav-pill ${e.isVictory ? 'win' : 'end'}">${e.isVictory ? 'Victory' : 'Fail'}</span>
         </div>
-        <div class="uml-node-body">${escHtml(e.ending || '(ending text)')}</div>
-        ${e.sticker ? `<div style="padding:0 10px 7px;">${renderNodeStickerBadge(e.sticker)}</div>` : ''}
+        <div class="uml-node-body">${escHtml(e.ending || '(ending text)')}${renderNodeStickerBadge(e.sticker)}</div>
       `;
       bindBadgeImgErrors(el);
       el.addEventListener('mousedown', (ev) => onUmlNodeMouseDown(ev, eid));
@@ -1001,37 +999,37 @@
 
     const pillNodes = [];
     const placedChoicePills = [];
-    const pairBuckets = new Map();
+    const pairTotals = {};
     edges.forEach((e) => {
       const k = `${e.from}->${e.to}`;
-      if (!pairBuckets.has(k)) pairBuckets.set(k, []);
-      pairBuckets.get(k).push(e);
+      pairTotals[k] = (pairTotals[k] || 0) + 1;
     });
-    const edgeSiblingIdx = new Map();
-    pairBuckets.forEach((arr) => {
-      arr.forEach((e, idx) => edgeSiblingIdx.set(e, { idx, n: arr.length }));
-    });
+    const pairSeen = {};
 
     edges.forEach((e) => {
       const a = p.layout[e.from];
       const b = p.layout[e.to];
       if (!a || !b) return;
-      const sib = edgeSiblingIdx.get(e) || { idx: 0, n: 1 };
-      const spread = sib.idx - (sib.n - 1) / 2;
+      const pk = `${e.from}->${e.to}`;
+      const pIdx = pairSeen[pk] || 0;
+      pairSeen[pk] = pIdx + 1;
+      const pTot = pairTotals[pk] || 1;
+      const pOff = pTot > 1 ? (pIdx - (pTot - 1) / 2) : 0;
+
       const x1 = a.x + 245;
-      const y1 = a.y + 48 + (e.optIndex % 4) * 18;
+      const y1 = a.y + 52 + (e.optIndex % 4) * 18;
       const x2 = b.x;
-      const y2 = b.y + 52 + spread * 14;
+      const y2 = b.y + 52 + pOff * 22;
       let d, mx, my;
       if (x2 >= x1 - 10) {
         const dx = Math.max(60, (x2 - x1) * 0.45);
-        const bow = spread * 26;
-        d = `M ${x1} ${y1} C ${x1 + dx} ${y1 + bow}, ${x2 - dx} ${y2 + bow}, ${x2} ${y2}`;
+        const arcShift = pOff * 26;
+        d = `M ${x1} ${y1} C ${x1 + dx} ${y1 + arcShift}, ${x2 - dx} ${y2 + arcShift}, ${x2} ${y2}`;
         mx = (x1 + x2) / 2;
-        my = (y1 + y2) / 2 + 0.75 * bow;
+        my = (y1 + y2) / 2 + arcShift * 0.6;
       } else {
         // Loop / backward edge: arc cleanly above both cards
-        const topY = Math.min(a.y, b.y) - 55 - (e.optIndex % 3) * 24;
+        const topY = Math.min(a.y, b.y) - 55 - (e.optIndex % 3) * 24 - pIdx * 16;
         d = `M ${x1} ${y1} C ${x1 + 70} ${topY}, ${x2 - 70} ${topY}, ${x2} ${y2}`;
         mx = (x1 + x2) / 2;
         my = topY + 12;
@@ -1064,17 +1062,14 @@
 
       const shortLbl = e.label.length > 22 ? e.label.slice(0, 21) + '…' : e.label;
       const w = Math.max(56, shortLbl.length * 6.5 + 14);
-      const hw = w / 2;
-      const hh = 11;
+      const hw = w / 2, hh = 10;
       let py = my;
-      const offsets = [0, -24, 24, -48, 48, -72, 72];
-      for (const off of offsets) {
-        const candY = my + off;
-        const hits = placedChoicePills.some((q) => !(mx + hw < q.x - q.hw || mx - hw > q.x + q.hw || candY + hh < q.y - q.hh || candY - hh > q.y + q.hh));
-        if (!hits) { py = candY; break; }
+      let tries = 0;
+      while (tries < 10 && placedChoicePills.some((q) => !(mx + hw < q.x - q.hw || mx - hw > q.x + q.hw || py + hh < q.y - q.hh || py - hh > q.y + q.hh))) {
+        py += 22;
+        tries++;
       }
       placedChoicePills.push({ x: mx, y: py, hw, hh });
-
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       g.setAttribute('class', `edge-pill ${selected ? 'selected' : ''} ${isConnected ? 'connected' : ''} ${dimCls}`);
       g.innerHTML = `<rect x="${mx - hw}" y="${py - 10}" width="${w}" height="20"></rect><text x="${mx}" y="${py}">${escHtml(shortLbl)}</text>`;
@@ -1142,22 +1137,6 @@
           d = `M ${xStart} ${yStart} C ${gutterX} ${yStart}, ${gutterX} ${yEnd}, ${xEnd} ${yEnd}`;
           mx = 0.125 * (xStart + xEnd) + 0.75 * gutterX;
           my = (yStart + yEnd) / 2;
-        } else if (Math.abs(a.y - b.y) > 220) {
-          // Cross-chapter / far row link: swing into inter-column corridor instead of dropping vertically through lower cards
-          const x1 = a.x + 36 + (172 * (oInfo.idx + 0.5)) / oInfo.n;
-          const y1 = a.y + ha;
-          const x2 = b.x + 36 + (172 * (iInfo.idx + 0.5)) / iInfo.n;
-          const y2 = b.y + hb;
-          const dir = x2 >= a.x + 122 ? 1 : -1;
-          const corridorX = dir > 0 ? a.x + 266 + oInfo.idx * 9 : a.x - 24 - oInfo.idx * 9;
-          const endApproachX = dir > 0 ? Math.max(corridorX, x2 - 48) : Math.min(corridorX, x2 + 48);
-          const c1x = corridorX, c1y = y1 + 48;
-          const c2x = endApproachX, c2y = y2 + 64;
-          d = `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
-          const t = selNodeId === inf.to ? (0.82 - (iInfo.idx % 4) * 0.04) : (0.12 + (oInfo.idx % 4) * 0.055);
-          const u = 1 - t;
-          mx = u * u * u * x1 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x2;
-          my = u * u * u * y1 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y2;
         } else {
           const x1 = a.x + 36 + (172 * (oInfo.idx + 0.5)) / oInfo.n;
           const y1 = a.y + ha;
@@ -1184,18 +1163,17 @@
         if (isConn) {
           const lbl = `flag: ${inf.varName}`;
           const w = Math.max(58, lbl.length * 6.5 + 14);
-          const hw = w / 2 + 3, hh = 13;
+          const hw = w / 2, hh = 11;
           let py = my - 4;
-          const stepOffs = [0, 24, -24, 48, -48, 72, -72, 96, -96, 120, -120];
-          for (const off of stepOffs) {
-            const candY = my - 4 + off;
-            const hits = placedPills.some((q) => !(mx + hw < q.x - q.hw || mx - hw > q.x + q.hw || candY + hh < q.y - q.hh || candY - hh > q.y + q.hh));
-            if (!hits) { py = candY; break; }
+          let tries = 0;
+          while (tries < 12 && placedPills.some((q) => !(mx + hw < q.x - q.hw || mx - hw > q.x + q.hw || py + hh < q.y - q.hh || py - hh > q.y + q.hh))) {
+            py += 23;
+            tries++;
           }
           placedPills.push({ x: mx, y: py, hw, hh });
           const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
           g.setAttribute('class', 'edge-pill connected');
-          g.innerHTML = `<title>${escHtml(inf.allVarsLabel || inf.varName)}</title><rect x="${mx - w / 2}" y="${py - 10}" width="${w}" height="20" style="stroke:#10b981;fill:#0f261e;"></rect><text x="${mx}" y="${py}" style="fill:#6ee7b7;">${escHtml(lbl)}</text>`;
+          g.innerHTML = `<title>${escHtml(inf.allVarsLabel || inf.varName)}</title><rect x="${mx - hw}" y="${py - 10}" width="${w}" height="20" style="stroke:#10b981;fill:#0f261e;"></rect><text x="${mx}" y="${py}" style="fill:#6ee7b7;">${escHtml(lbl)}</text>`;
           pillNodes.push(g);
         }
       });
