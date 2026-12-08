@@ -439,7 +439,7 @@ class QuestEngineTestSuite(unittest.TestCase):
             tg_mod.cmd_menu(msg)
             self.assertTrue(any(isinstance(m[2], DummyReplyRemove) for m in sent_messages))
             self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "show|settings" for b in m[2].buttons) for m in sent_messages))
-            self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "clear_chat" for b in m[2].buttons) for m in sent_messages))
+            self.assertFalse(hasattr(tg_mod, "cmd_clear"))
 
             tg_mod.cmd_chapters(msg)
             self.assertTrue(any("Chapters" in m[0] for m in sent_messages))
@@ -459,17 +459,36 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
             self.assertGreaterEqual(len(sent_stickers), 1)
 
-            # Settings & Save modes + Clear chat (both via callbacks and /settings /clear commands)
+            # Settings & Chat history modes (endings_only keeps endings, none deletes endings on next choice/restart)
             tg_mod.cmd_settings(msg)
             self.assertTrue(any("Settings" in m[0] for m in sent_messages))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs1", message=msg, data="show|settings"))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs2", message=msg, data="set_save|endings_only"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "endings_only")
-            tg_mod.handle_callback(types.SimpleNamespace(id="cs3", message=msg, data="set_save|full"))
-            self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
+
+            # Trigger ending in endings_only -> ending tracked in ENDING_MSG_IDS, next choice deletes scene msgs but keeps ending
+            tg_mod.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=201, text="Выключить будильник"))
+            self.assertGreaterEqual(len(tg_mod.ENDING_MSG_IDS.get(555, [])), 1)
+            kept_ending_ids = list(tg_mod.ENDING_MSG_IDS[555])
             deleted_msg_ids.clear()
-            tg_mod.cmd_clear(msg)
-            self.assertGreaterEqual(len(deleted_msg_ids), 1)
+            tg_mod.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=202, text="Паломничество в туалет"))
+            self.assertIn(202, deleted_msg_ids)
+            for eid_msg in kept_ending_ids:
+                self.assertNotIn(eid_msg, deleted_msg_ids)
+
+            # Switch to none mode -> next ending is deleted on subsequent choice
+            tg_mod.handle_callback(types.SimpleNamespace(id="cs3", message=msg, data="set_save|none"))
+            tg_mod.handle_callback(types.SimpleNamespace(id="cr1", message=msg, data="restart"))
+            tg_mod.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=203, text="Выключить будильник"))
+            end_ids_in_none = list(tg_mod.ENDING_MSG_IDS.get(555, []))
+            self.assertGreaterEqual(len(end_ids_in_none), 1)
+            deleted_msg_ids.clear()
+            tg_mod.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=204, text="Паломничество в туалет"))
+            for eid_msg in end_ids_in_none:
+                self.assertIn(eid_msg, deleted_msg_ids)
+
+            tg_mod.handle_callback(types.SimpleNamespace(id="cs4", message=msg, data="set_save|full"))
+            self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
 
             # Test 2-line ReplyKeyboard wrapping without "Варианты:" block
             wrapped = tg_mod.wrap_reply_button("Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)")

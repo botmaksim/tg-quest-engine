@@ -12,12 +12,11 @@ TG-Quest-Engine is a data-driven branching interactive fiction platform for Tele
 
 ## Core Features
 
-* **Persistent Progress (SQLite WAL) & Save Modes**: Player states, flags, choice history, unlocked chapters, and endings survive container rebuilds and bot restarts (`QUEST_DATA_DIR/progress.db`). Players can switch save modes in `/menu` → **Settings** (`Save everything`, `Save endings only`, or `Save nothing`).
+* **Persistent Progress (SQLite WAL) & Chat History Modes**: Player states, flags, choice history, unlocked chapters, and endings survive container rebuilds and bot restarts (`QUEST_DATA_DIR/progress.db`). Players can configure Telegram chat cleanup in `/settings` (or `/menu` → **Settings**): `Keep full chat history`, `Keep endings + current scene` (deletes previous scene/choice messages while keeping endings), or `Clean chat` (also deletes endings on the next choice or restart).
 * **Immersive Telegram UI**:
   * **2-Line ReplyKeyboard Choices**: Scene options use `ReplyKeyboardMarkup` with balanced 2-line wrapping (`wrap_reply_button`) and automatically hide when browsing menus or endings.
   * **Cinematic Chapter Splashes**: Chapter headers appear only on quest start, entering a new chapter, or manual chapter rollback (never repeated on fail auto-rollback).
   * **Media & Multi-Message Scenes**: Supports sequential scene messages, pre-chapter `transition_text`, stickers, and scene/ending images (local file path, URL, or Telegram `file_id`).
-  * **Clear Chat**: In-menu **Clear chat** button deletes recent bot/user messages within Telegram's 48-hour window.
 * **Chapters & Rollback System**:
   * **Return to Fail Spot**: Steps right back before the fatal choice with exact pre-death variables intact.
   * **Chapter Checkpoints**: Automatically snapshots `state`, flags, and choice history at chapter boundaries.
