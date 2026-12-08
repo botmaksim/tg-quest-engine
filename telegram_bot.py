@@ -33,7 +33,7 @@ engine = QuestEngine(
     db_path=os.getenv("QUEST_DB_PATH") or os.path.join(os.getenv("QUEST_DATA_DIR", "data"), "progress.db"),
 )
 
-RETURN_TO_FAIL_LABEL = "↩️ Return to fail spot"
+RETURN_TO_FAIL_LABEL = "↩️ Вернуться к провалу"
 ENDINGS_PER_PAGE = 8
 SCENE_MSG_IDS: dict[int, list[int]] = {}
 ENDING_MSG_IDS: dict[int, list[int]] = {}
@@ -257,12 +257,12 @@ def send_chapter_splash(chat_id: int, chapter_title: str) -> None:
 
 def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: bool = False) -> None:
     if not view:
-        _send_html(chat_id, "Choose a quest via /start or /choose.")
+        _send_html(chat_id, "Выбери квест через /start или /choose.")
         return
 
     if view.missing_scene:
         kb = ReplyKeyboardRemove()
-        _send_html(chat_id, "Scene not found.", reply_markup=kb)
+        _send_html(chat_id, "Сцена не найдена.", reply_markup=kb)
         return
 
     if show_chapter_splash:
@@ -307,15 +307,15 @@ def send_main_menu(chat_id: int, quest_id: str | None = None, edit_message_id: i
     qdef = engine.quests[qid]
     markup = InlineKeyboardMarkup(row_width=1)
     if engine.get_show_continue(chat_id):
-        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
     markup.add(
-        InlineKeyboardButton("📖 Chapters", callback_data="rb|ch_menu"),
-        InlineKeyboardButton("🏆 Endings", callback_data="end_menu"),
-        InlineKeyboardButton("⚙️ Settings", callback_data="show|settings"),
-        InlineKeyboardButton("🔄 Restart", callback_data="restart"),
+        InlineKeyboardButton("📖 Главы", callback_data="rb|ch_menu"),
+        InlineKeyboardButton("🏆 Концовки", callback_data="end_menu"),
+        InlineKeyboardButton("⚙️ Настройки", callback_data="show|settings"),
+        InlineKeyboardButton("🔄 Начать заново", callback_data="restart"),
     )
     if len(engine.quests) > 1:
-        markup.add(InlineKeyboardButton("Switch quest", callback_data="show|choose"))
+        markup.add(InlineKeyboardButton("Выбрать другой квест", callback_data="show|choose"))
 
     body = f"🎭 <b>{_esc(qdef.title)}</b>"
     if edit_message_id:
@@ -333,28 +333,28 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
     mode = engine.get_save_mode(chat_id)
     show_cont = engine.get_show_continue(chat_id)
     modes = [
-        ("full", "💬 Keep full history"),
-        ("endings_only", "🏆 Keep endings"),
-        ("none", "🧹 Don't keep history"),
+        ("full", "💬 Сохранять всю историю"),
+        ("endings_only", "🏆 Сохранять только концовки"),
+        ("none", "🧹 Не сохранять историю"),
     ]
     markup = InlineKeyboardMarkup(row_width=1)
     for key, label in modes:
         prefix = "• " if mode == key else ""
         markup.add(InlineKeyboardButton(f"{prefix}{label}", callback_data=f"set_save|{key}"))
     markup.row(
-        InlineKeyboardButton(f"{'• ' if show_cont else ''}▶️ Show Continue", callback_data="set_cont|1"),
-        InlineKeyboardButton(f"{'• ' if not show_cont else ''}🚫 Hide Continue", callback_data="set_cont|0"),
+        InlineKeyboardButton(f"{'• ' if show_cont else ''}▶️ Показывать Продолжить", callback_data="set_cont|1"),
+        InlineKeyboardButton(f"{'• ' if not show_cont else ''}🚫 Скрывать Продолжить", callback_data="set_cont|0"),
     )
-    markup.add(InlineKeyboardButton("↩️ Menu", callback_data="show|menu"))
+    markup.add(InlineKeyboardButton("↩️ Меню", callback_data="show|menu"))
     if show_cont:
-        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
     desc = {
-        "full": "All scene messages, choices, and endings stay in chat.",
-        "endings_only": "Deletes previous scene/choice messages on each step; keeps unlocked endings in chat.",
-        "none": "Deletes previous messages and clears endings on the next choice or restart.",
+        "full": "Все сообщения сцен, выборы и концовки остаются в чате.",
+        "endings_only": "На каждом шаге удаляет прошлые сцены и выборы, оставляя открытые концовки в чате.",
+        "none": "Удаляет прошлые сообщения, а концовки очищаются после следующего выбора или рестарта.",
     }.get(mode, "")
-    cont_state = "Shown in menus" if show_cont else "Hidden from menus"
-    body = f"⚙️ <b>Settings</b>\n\nChat history: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}\n\nContinue button: <b>{cont_state}</b>"
+    cont_state = "Показывать в меню" if show_cont else "Скрывать в меню"
+    body = f"⚙️ <b>Настройки</b>\n\nИстория чата: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}\n\nКнопка Продолжить: <b>{cont_state}</b>"
     if edit_message_id:
         try:
             _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
@@ -369,16 +369,16 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
         _hide_reply_keyboard(chat_id)
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
-        _send_html(chat_id, "Please select a quest first via /choose or /start.")
+        _send_html(chat_id, "Сначала выбери квест через /choose или /start.")
         return
 
     chapters = engine.get_chapters_overview(chat_id, qid)
     if not chapters:
-        _send_html(chat_id, "No chapters found.")
+        _send_html(chat_id, "Главы не найдены.")
         return
 
     markup = InlineKeyboardMarkup(row_width=1)
-    lines = ["📖 <b>Chapters</b>", ""]
+    lines = ["📖 <b>Главы</b>", ""]
     for ch in chapters:
         if ch["can_rollback"]:
             label = f"• {ch['title']}" if ch["is_current"] else ch["title"]
@@ -386,7 +386,7 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
         else:
             lines.append(f"🔒 {_esc(ch['title'])}")
     if engine.get_show_continue(chat_id):
-        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
 
     text = "\n".join(lines).strip()
     if edit_message_id:
@@ -409,15 +409,15 @@ def send_endings_summary(
         _hide_reply_keyboard(chat_id)
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
-        _send_html(chat_id, "Please select a quest first via /choose or /start.")
+        _send_html(chat_id, "Сначала выбери квест через /choose или /start.")
         return
 
     info = engine.get_endings_overview(chat_id, qid)
     if not info:
-        _send_html(chat_id, "Endings data is unavailable.")
+        _send_html(chat_id, "Данные о концовках недоступны.")
         return
 
-    header = f"🏆 <b>Endings: {info['unlocked_count']}/{info['total_endings']}</b>"
+    header = f"🏆 <b>Концовки: {info['unlocked_count']}/{info['total_endings']}</b>"
     chapters = info.get("chapters") or []
 
     # Chapter selector view when multiple chapters exist and no chapter filter is selected
@@ -431,10 +431,10 @@ def send_endings_summary(
                 )
             )
         if info["unlocked_items"]:
-            markup.add(InlineKeyboardButton("🏆 All unlocked", callback_data="end_ch|all|0"))
+            markup.add(InlineKeyboardButton("🏆 Все открытые", callback_data="end_ch|all|0"))
         if engine.get_show_continue(chat_id):
-            markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
-        body = f"{header}\n\nChoose a chapter:"
+            markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
+        body = f"{header}\n\nВыбери главу:"
         if edit_message_id:
             try:
                 _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
@@ -456,11 +456,11 @@ def send_endings_summary(
     if not items:
         markup = InlineKeyboardMarkup(row_width=1)
         if len(chapters) > 1:
-            markup.add(InlineKeyboardButton("↩️ Chapters", callback_data="end_menu"))
+            markup.add(InlineKeyboardButton("↩️ К главам", callback_data="end_menu"))
         if engine.get_show_continue(chat_id):
-            markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+            markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
         sub = f"📖 <b>{_esc(ch_title)}</b>\n\n" if ch_title else ""
-        text = f"{header}\n{sub}No endings unlocked here yet."
+        text = f"{header}\n{sub}В этой главе пока нет открытых концовок."
         if edit_message_id:
             try:
                 _edit_html(chat_id, edit_message_id, text, reply_markup=markup)
@@ -495,16 +495,16 @@ def send_endings_summary(
     if total_pages > 1:
         nav: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"end_ch|{chapter_id}|{page - 1}"))
+            nav.append(InlineKeyboardButton("⬅️ Назад", callback_data=f"end_ch|{chapter_id}|{page - 1}"))
         if page + 1 < total_pages:
-            nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"end_ch|{chapter_id}|{page + 1}"))
+            nav.append(InlineKeyboardButton("Дальше ➡️", callback_data=f"end_ch|{chapter_id}|{page + 1}"))
         if nav:
             markup.row(*nav)
 
     if len(chapters) > 1:
-        markup.add(InlineKeyboardButton("↩️ Chapters", callback_data="end_menu"))
+        markup.add(InlineKeyboardButton("↩️ К главам", callback_data="end_menu"))
     if engine.get_show_continue(chat_id):
-        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
 
     body = "\n".join(lines)
     if edit_message_id:
@@ -521,8 +521,8 @@ def send_quest_picker(chat_id: int) -> None:
     markup = InlineKeyboardMarkup(row_width=1)
     for q_id, q_def in engine.quests.items():
         markup.add(InlineKeyboardButton(q_def.title, callback_data=f"start_quest|{q_id}"))
-    markup.add(InlineKeyboardButton("⚙️ Settings", callback_data="show|settings"))
-    _send_html(chat_id, "🎭 <b>Choose a quest</b>", reply_markup=markup)
+    markup.add(InlineKeyboardButton("⚙️ Настройки", callback_data="show|settings"))
+    _send_html(chat_id, "🎭 <b>Выбери квест</b>", reply_markup=markup)
 
 
 def begin_or_prompt_quest(chat_id: int, quest_id: str) -> None:
@@ -538,14 +538,14 @@ def begin_or_prompt_quest(chat_id: int, quest_id: str) -> None:
         if view and view.can_return_to_fail:
             markup.add(InlineKeyboardButton(RETURN_TO_FAIL_LABEL, callback_data="rb|fail"))
         markup.add(
-            InlineKeyboardButton("📖 Chapters", callback_data="rb|ch_menu"),
-            InlineKeyboardButton("🔄 Restart", callback_data="restart"),
+            InlineKeyboardButton("📖 Главы", callback_data="rb|ch_menu"),
+            InlineKeyboardButton("🔄 Начать заново", callback_data="restart"),
         )
         _send_html(chat_id, f"🎭 <b>{_esc(qdef.title)}</b>", reply_markup=markup)
         return
 
     view = engine.start_quest(chat_id, quest_id, preserve_progress=False)
-    _send_html(chat_id, _esc(qdef.data.get("initial_message", "Welcome to the game!")))
+    _send_html(chat_id, _esc(qdef.data.get("initial_message", "Добро пожаловать в игру!")))
     send_scene_view(chat_id, view, show_chapter_splash=True)
 
 
@@ -585,7 +585,7 @@ def cmd_start(message):
     _track_incoming(message)
     chat_id = message.chat.id
     if not engine.quests:
-        _send_html(chat_id, "No quests loaded.")
+        _send_html(chat_id, "Квесты не загружены.")
         return
     if len(engine.quests) == 1:
         begin_or_prompt_quest(chat_id, next(iter(engine.quests)))
@@ -610,7 +610,7 @@ def cmd_choose(message):
     _track_incoming(message)
     chat_id = message.chat.id
     if not engine.quests:
-        _send_html(chat_id, "No quests loaded.")
+        _send_html(chat_id, "Квесты не загружены.")
         return
     send_quest_picker(chat_id)
 
@@ -621,7 +621,7 @@ def cmd_continue(message):
     chat_id = message.chat.id
     qid = _ensure_active_quest(chat_id)
     if not qid:
-        _send_html(chat_id, "Please select a quest first via /choose or /start.")
+        _send_html(chat_id, "Сначала выбери квест через /choose или /start.")
         return
     send_scene_view(chat_id, engine.get_current_view(chat_id, qid), show_chapter_splash=False)
 
@@ -695,9 +695,9 @@ def handle_callback(call):
             return
         body = f"🏆 <b>{_esc(detail['title'])}</b>\n\n{_esc(detail['text'])}" if detail.get("text") else f"🏆 <b>{_esc(detail['title'])}</b>"
         markup = InlineKeyboardMarkup(row_width=1)
-        markup.add(InlineKeyboardButton("↩️ Back to endings", callback_data=back_cb))
+        markup.add(InlineKeyboardButton("↩️ К списку концовок", callback_data=back_cb))
         if engine.get_show_continue(chat_id):
-            markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+            markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
         if detail.get("image"):
             _send_image(chat_id, detail["image"])
         if detail.get("sticker"):
@@ -766,7 +766,7 @@ def handle_callback(call):
         qid = _ensure_active_quest(chat_id)
         if qid:
             qdef = engine.quests[qid]
-            _send_html(chat_id, _esc(qdef.data.get("initial_message", "Welcome to the game!")))
+            _send_html(chat_id, _esc(qdef.data.get("initial_message", "Добро пожаловать в игру!")))
             send_scene_view(chat_id, engine.restart_quest(chat_id, qid, keep_chapters=False), show_chapter_splash=True)
         _delete_msg_ids_async(chat_id, old_ids)
         return
@@ -775,7 +775,7 @@ def handle_callback(call):
         _safe_answer(call.id)
         qid = _ensure_active_quest(chat_id)
         if not qid:
-            _send_html(chat_id, "Please select a quest first via /start.")
+            _send_html(chat_id, "Сначала выбери квест через /start.")
             return
 
         if data == "rb|ch_menu":
@@ -815,7 +815,7 @@ def handle_callback(call):
         return
     qid = _ensure_active_quest(chat_id)
     if not qid:
-        _safe_answer(call.id, "Press /start")
+        _safe_answer(call.id, "Нажми /start")
         return
     _safe_answer(call.id)
     _clear_markup(chat_id, msg_id)
@@ -834,7 +834,7 @@ def handle_text_choice(message):
     if not qid:
         return
 
-    if incoming == _norm(RETURN_TO_FAIL_LABEL) or incoming == "Return to fail spot":
+    if incoming == _norm(RETURN_TO_FAIL_LABEL) or incoming == "Вернуться к провалу":
         old_ids = _pop_cleanup_ids(chat_id)
         res = engine.rollback_to_fail(chat_id, qid)
         if res.success:
@@ -869,13 +869,13 @@ if __name__ == "__main__":
     print("Setting up bot commands...")
     bot.set_my_commands(
         [
-            BotCommand("/start", "Start game"),
-            BotCommand("/menu", "Menu"),
-            BotCommand("/chapters", "Chapters"),
-            BotCommand("/endings", "Endings"),
-            BotCommand("/continue", "Continue"),
-            BotCommand("/choose", "Choose quest"),
-            BotCommand("/settings", "Settings"),
+            BotCommand("/start", "Начать игру"),
+            BotCommand("/menu", "Меню"),
+            BotCommand("/chapters", "Главы"),
+            BotCommand("/endings", "Концовки"),
+            BotCommand("/continue", "Продолжить"),
+            BotCommand("/choose", "Выбрать квест"),
+            BotCommand("/settings", "Настройки"),
         ]
     )
     print("Engine is running and ready...")

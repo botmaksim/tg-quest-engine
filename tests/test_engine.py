@@ -443,7 +443,7 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertFalse(hasattr(tg_mod, "cmd_clear"))
 
             tg_mod.cmd_chapters(msg)
-            self.assertTrue(any("Chapters" in m[0] for m in sent_messages))
+            self.assertTrue(any("Главы" in m[0] for m in sent_messages))
 
             sent_messages.clear()
             tg_mod.cmd_endings(msg)
@@ -462,7 +462,7 @@ class QuestEngineTestSuite(unittest.TestCase):
 
             # Settings & Chat history modes (endings_only keeps endings, none deletes endings on next choice/restart)
             tg_mod.cmd_settings(msg)
-            self.assertTrue(any("Settings" in m[0] for m in sent_messages))
+            self.assertTrue(any("Настройки" in m[0] for m in sent_messages))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs1", message=msg, data="show|settings"))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs2", message=msg, data="set_save|endings_only"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "endings_only")
