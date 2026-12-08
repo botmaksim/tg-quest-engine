@@ -459,14 +459,16 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
             self.assertGreaterEqual(len(sent_stickers), 1)
 
-            # Settings & Save modes + Clear chat
+            # Settings & Save modes + Clear chat (both via callbacks and /settings /clear commands)
+            tg_mod.cmd_settings(msg)
+            self.assertTrue(any("Settings" in m[0] for m in sent_messages))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs1", message=msg, data="show|settings"))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs2", message=msg, data="set_save|endings_only"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "endings_only")
             tg_mod.handle_callback(types.SimpleNamespace(id="cs3", message=msg, data="set_save|full"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
             deleted_msg_ids.clear()
-            tg_mod.handle_callback(types.SimpleNamespace(id="cc1", message=msg, data="clear_chat"))
+            tg_mod.cmd_clear(msg)
             self.assertGreaterEqual(len(deleted_msg_ids), 1)
 
             # Test 2-line ReplyKeyboard wrapping without "Варианты:" block
