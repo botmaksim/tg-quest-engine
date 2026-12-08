@@ -225,13 +225,22 @@ def _build_scene_reply_keyboard(view: SceneView) -> ReplyKeyboardMarkup:
     return kb
 
 
-def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene") -> None:
-    ref = str(image_ref or "").strip()
+def _send_media(
+    chat_id: int,
+    media_ref: str | None,
+    *,
+    media_type: str = "photo",
+    track_kind: str | None = "scene",
+    show_placeholder: bool = False,
+) -> None:
+    """Send a Telegram photo or sticker from a URL, local file path, or Telegram file_id."""
+    ref = str(media_ref or "").strip()
     if not ref:
         return
+    sender = bot.send_sticker if media_type == "sticker" else bot.send_photo
     try:
         if ref.startswith("http://") or ref.startswith("https://"):
-            sent = bot.send_photo(chat_id, ref)
+            sent = sender(chat_id, ref)
         else:
             candidates = [
                 os.path.abspath(ref),
@@ -241,13 +250,29 @@ def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene") 
             local_file = next((p for p in candidates if os.path.isfile(p)), None)
             if local_file:
                 with open(local_file, "rb") as fh:
-                    sent = bot.send_photo(chat_id, fh)
+                    sent = sender(chat_id, fh)
             else:
-                # Treat as Telegram file_id
-                sent = bot.send_photo(chat_id, ref)
-        _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
+                sent = sender(chat_id, ref)
+        if track_kind:
+            _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
     except Exception as exc:
-        print(f"Failed to send image '{ref}': {exc}")
+        if show_placeholder:
+            _send_html(chat_id, f"[Sticker placeholder: {_esc(ref)}]", track_kind=track_kind or "scene")
+        else:
+            print(f"Failed to send {media_type} '{ref}': {exc}")
+
+
+def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene") -> None:
+    _send_media(chat_id, image_ref, media_type="photo", track_kind=track_kind, show_placeholder=False)
+
+
+def _send_sticker(
+    chat_id: int,
+    sticker_ref: str | None,
+    track_kind: str | None = "scene",
+    show_placeholder: bool = True,
+) -> None:
+    _send_media(chat_id, sticker_ref, media_type="sticker", track_kind=track_kind, show_placeholder=show_placeholder)
 
 
 def send_chapter_splash(chat_id: int, chapter_title: str) -> None:
@@ -287,11 +312,7 @@ def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
     _send_chunked(chat_id, f"💀 {_esc(res.ending_text)}", track_kind="ending")
 
     if res.sticker:
-        try:
-            sent_st = bot.send_sticker(chat_id, res.sticker)
-            _track_msg_id(chat_id, getattr(sent_st, "message_id", None), kind="ending")
-        except telebot.apihelper.ApiTelegramException:
-            _send_html(chat_id, f"[Sticker placeholder: {_esc(res.sticker)}]", track_kind="ending")
+        _send_sticker(chat_id, res.sticker, track_kind="ending", show_placeholder=True)
 
     if res.auto_rolled_back_to_chapter and res.scene_view:
         send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
@@ -571,10 +592,7 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
         _send_image(chat_id, res.image)
 
     if res.sticker:
-        try:
-            bot.send_sticker(chat_id, res.sticker)
-        except telebot.apihelper.ApiTelegramException:
-            bot.send_message(chat_id, f"[Sticker placeholder: {res.sticker}]")
+        _send_sticker(chat_id, res.sticker, track_kind="scene", show_placeholder=True)
 
     send_scene_view(chat_id, res.scene_view, show_chapter_splash=res.chapter_changed)
     _delete_msg_ids_async(chat_id, old_ids)
@@ -701,11 +719,7 @@ def handle_callback(call):
         if detail.get("image"):
             _send_image(chat_id, detail["image"])
         if detail.get("sticker"):
-            try:
-                sent_st = bot.send_sticker(chat_id, detail["sticker"])
-                _track_msg_id(chat_id, getattr(sent_st, "message_id", None))
-            except telebot.apihelper.ApiTelegramException:
-                pass
+            _send_sticker(chat_id, detail["sticker"], track_kind="scene", show_placeholder=False)
         if len(body) <= 3900:
             try:
                 _edit_html(chat_id, msg_id, body, reply_markup=markup)
