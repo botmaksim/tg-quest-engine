@@ -1087,10 +1087,13 @@ class QuestEngine:
 
             self._save_record(uid, qid, rec)
             view = self.get_current_view(uid, qid)
+            target_scene = scenes.get(next_scene, {})
+            is_end_target = next_scene == "epilogue" or (view and view.is_ending_scene)
+            target_sticker = sticker or (target_scene.get("sticker") if isinstance(target_scene, dict) else None)
             return ChoiceResult(
                 valid=True,
                 messages=messages,
-                sticker=sticker if (next_scene == "epilogue" or (view and view.is_ending_scene)) else None,
+                sticker=target_sticker if is_end_target else None,
                 image=logic_image,
                 chapter_changed=chapter_changed,
                 new_chapter_title=next_ch["title"] if chapter_changed else "",
