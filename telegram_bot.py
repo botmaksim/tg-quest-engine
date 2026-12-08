@@ -120,26 +120,38 @@ def _norm(text: str | None) -> str:
 
 
 def wrap_reply_button(text: str, width: int = 26) -> str:
-    """Formats button labels cleanly across 2 balanced lines when wider than mobile width."""
+    """Formats button labels into balanced lines so Telegram never double-wraps unevenly."""
     clean = _norm(text)
     if len(clean) <= width:
         return clean
     words = clean.split(" ")
     if len(words) <= 1:
         return clean
-    mid = len(clean) // 2
-    best_idx = 1
-    best_diff = len(clean)
-    pos = 0
-    for i in range(len(words) - 1):
-        pos += len(words[i]) + (1 if i > 0 else 0)
-        diff = abs(pos - mid)
-        if diff < best_diff:
-            best_diff = diff
-            best_idx = i + 1
-    line1 = " ".join(words[:best_idx])
-    line2 = " ".join(words[best_idx:])
-    return f"{line1}\n{line2}"
+
+    num_lines = max(2, (len(clean) + width - 1) // width)
+    num_lines = min(num_lines, len(words))
+
+    lines: list[str] = []
+    idx = 0
+    remaining_chars = len(clean)
+    for line_no in range(num_lines):
+        lines_left = num_lines - line_no
+        if lines_left == 1:
+            lines.append(" ".join(words[idx:]))
+            break
+        target = remaining_chars / lines_left
+        cur = words[idx]
+        idx += 1
+        while idx < len(words) and (len(words) - idx) >= lines_left:
+            cand = f"{cur} {words[idx]}"
+            if abs(len(cand) - target) <= abs(len(cur) - target):
+                cur = cand
+                idx += 1
+            else:
+                break
+        lines.append(cur)
+        remaining_chars -= len(cur) + 1
+    return "\n".join(lines)
 
 
 def _safe_answer(call_id: str, text: str | None = None) -> None:
