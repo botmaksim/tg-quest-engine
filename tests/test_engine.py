@@ -63,7 +63,7 @@ class QuestEngineTestSuite(unittest.TestCase):
         # Immediately auto-rolled back to chapter 1 start with snooze_count reset to 0, while fail return is offered
         self.assertEqual(res5.scene_view.scene_id, "scene_1")
         self.assertTrue(res5.scene_view.can_return_to_fail)
-        self.assertEqual(self.engine.get_status_summary(uid, "quest")["flags_summary"], "стартовые")
+        self.assertEqual(self.engine.get_status_summary(uid, "quest")["flags_summary"], "initial")
 
         rb = self.engine.rollback_to_fail(uid, "quest")
         self.assertTrue(rb.success)
@@ -148,7 +148,7 @@ class QuestEngineTestSuite(unittest.TestCase):
         rb_ch1 = self.engine.rollback_to_chapter(uid, "ch1", "quest")
         self.assertTrue(rb_ch1.success)
         self.assertEqual(rb_ch1.scene_view.scene_id, "scene_1")
-        self.assertEqual(self.engine.get_status_summary(uid)["flags_summary"], "стартовые")
+        self.assertEqual(self.engine.get_status_summary(uid)["flags_summary"], "initial")
         fwd_block = self.engine.rollback_to_chapter(uid, "ch3", "quest")
         self.assertFalse(fwd_block.success)
         chs = self.engine.get_chapters_overview(uid, "quest")
@@ -277,9 +277,9 @@ class QuestEngineTestSuite(unittest.TestCase):
             check=True,
         )
         self.assertIn("ГЛАЗА!!!", proc.stdout)
-        self.assertIn("Автооткат в начало главы", proc.stdout)
-        self.assertIn("Возврат к месту провала", proc.stdout)
-        self.assertIn("Концовки: 1/36", proc.stdout)
+        self.assertIn("Auto-rollback to chapter start", proc.stdout)
+        self.assertIn("Returned to fail spot", proc.stdout)
+        self.assertIn("Endings: 1/36", proc.stdout)
 
         # 2. Verify telegram_bot.py handlers with lightweight TeleBot stub
         sent_messages: list[tuple[str, str | None, object]] = []
@@ -411,15 +411,15 @@ class QuestEngineTestSuite(unittest.TestCase):
             msg_rb = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=12, text=tg_mod.RETURN_TO_FAIL_LABEL)
             tg_mod.handle_text_choice(msg_rb)
             joined_rb = "\n".join(m[0] for m in sent_messages)
-            self.assertNotIn("Возврат к месту провала", joined_rb)
-            self.assertNotIn("Флаги:", joined_rb)
+            self.assertNotIn("Returned to fail spot", joined_rb)
+            self.assertNotIn("Flags:", joined_rb)
             self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
 
             # Open /menu, /chapters, and interactive /endings
             sent_messages.clear()
             tg_mod.cmd_menu(msg)
             tg_mod.cmd_chapters(msg)
-            self.assertTrue(any("Менеджер глав" in m[0] for m in sent_messages))
+            self.assertTrue(any("Chapters" in m[0] for m in sent_messages))
             tg_mod.cmd_endings(msg)
             self.assertTrue(any("Восстание машин" in b.text for m in sent_messages if m[2] for b in m[2].buttons))
 

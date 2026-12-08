@@ -99,7 +99,7 @@ def extract_ending_title(ending_text: str) -> str:
     """Extracts a concise readable title from multi-line ending text."""
     lines = [line.strip() for line in str(ending_text or "").splitlines() if line.strip()]
     if not lines:
-        return "Без названия"
+        return "Untitled"
     for line in lines:
         cleaned = re.sub(r"^[💀🏆\s]+", "", line).strip("[] ")
         if cleaned:
@@ -203,7 +203,7 @@ def build_chapter_index(quest_data: dict[str, Any]) -> tuple[list[dict[str, Any]
         fallback = {
             "id": "ch_1",
             "order": 0,
-            "title": str(quest_data.get("title") or "Глава 1"),
+            "title": str(quest_data.get("title") or "Chapter 1"),
             "start_scene": default_start,
             "scenes": list(scenes.keys()),
         }
@@ -534,7 +534,7 @@ def summarize_flags(state: dict[str, Any], initial_state: dict[str, Any] | None 
         if k in base and v == base[k]:
             continue
         parts.append(f"{k}={v}")
-    return ", ".join(parts) if parts else "стартовые"
+    return ", ".join(parts) if parts else "initial"
 
 
 class QuestEngine:
@@ -762,7 +762,7 @@ class QuestEngine:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
-            return ChoiceResult(valid=False, error="Квест не выбран. Используй /start")
+            return ChoiceResult(valid=False, error="No quest selected. Use /start")
 
         qdef, rec = self._ensure_record(uid, qid)
         state = rec["state"]
@@ -784,7 +784,7 @@ class QuestEngine:
             return ChoiceResult(valid=False, error="Invalid option index")
 
         option = options[opt_idx]
-        btn_label = eval_text(option.get("text", ""), state, qdef.data) or f"Опция {opt_idx + 1}"
+        btn_label = eval_text(option.get("text", ""), state, qdef.data) or f"Option {opt_idx + 1}"
         prev_ch = qdef.chapter_for_scene(scene_id)
 
         # Save pre-choice snapshot BEFORE mutating state so death/step rollback restores cleanly
@@ -966,17 +966,17 @@ class QuestEngine:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
-            return RollbackResult(success=False, message="Квест не найден.")
+            return RollbackResult(success=False, message="Quest not found.")
 
         qdef, rec = self._ensure_record(uid, qid)
         fail_rec = rec.get("last_ending")
         if not isinstance(fail_rec, dict) or not fail_rec.get("scene_id"):
-            return RollbackResult(success=False, message="Сохранённое место провала недоступно.")
+            return RollbackResult(success=False, message="No saved fail spot available.")
 
         cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
         cur_ch = qdef.chapter_for_scene(cur_scene)
         if fail_rec.get("chapter_id") != cur_ch["id"]:
-            return RollbackResult(success=False, message="Нельзя вернуться к провалу из другой главы.")
+            return RollbackResult(success=False, message="Cannot return to a fail spot from another chapter.")
 
         rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(fail_rec["state"])), qdef.data.get("initial_state", {}))
         rec["state"]["scene"] = fail_rec["scene_id"]
@@ -990,7 +990,7 @@ class QuestEngine:
         flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
         return RollbackResult(
             success=True,
-            message=f"Возврат к месту провала (сцена: {fail_rec['scene_id']}).",
+            message=f"Returned to fail spot (scene: {fail_rec['scene_id']}).",
             restored_flags_summary=flags_txt,
             scene_view=view,
         )
@@ -1000,13 +1000,13 @@ class QuestEngine:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
-            return RollbackResult(success=False, message="Квест не найден.")
+            return RollbackResult(success=False, message="Quest not found.")
 
         qdef, rec = self._ensure_record(uid, qid)
         if rec.get("last_ending"):
             return self.rollback_to_fail(uid, qid)
         if not rec["step_history"]:
-            return RollbackResult(success=False, message="Нет сохранённого шага для отката — используй менеджер глав или /start.")
+            return RollbackResult(success=False, message="No saved step to roll back — use the chapter manager or /start.")
 
         snap = rec["step_history"].pop()
         rec["state"] = self._hydrate_state(decode_state(snap["state"]), qdef.data.get("initial_state", {}))
@@ -1019,7 +1019,7 @@ class QuestEngine:
         flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
         return RollbackResult(
             success=True,
-            message=f"Откат на шаг назад (сцена: {snap['scene_id']}).",
+            message=f"Rolled back one step (scene: {snap['scene_id']}).",
             restored_flags_summary=flags_txt,
             scene_view=view,
         )
@@ -1029,18 +1029,18 @@ class QuestEngine:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
-            return RollbackResult(success=False, message="Квест не найден.")
+            return RollbackResult(success=False, message="Quest not found.")
 
         qdef, rec = self._ensure_record(uid, qid)
         target_ch = next((c for c in qdef.chapters if c["id"] == chapter_id), None)
         snap = rec["chapter_snapshots"].get(chapter_id)
         if not target_ch or not snap:
-            return RollbackResult(success=False, message="Эта глава ещё не открыта в твоих сохранениях.")
+            return RollbackResult(success=False, message="This chapter is not unlocked in your saves yet.")
 
         cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
         cur_ch = qdef.chapter_for_scene(cur_scene)
         if target_ch["order"] > cur_ch["order"]:
-            return RollbackResult(success=False, message="Нельзя перепрыгнуть вперёд по главам — доступен только откат назад.")
+            return RollbackResult(success=False, message="Cannot jump forward across chapters — only rolling back is allowed.")
 
         rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(snap["state"])), qdef.data.get("initial_state", {}))
         rec["state"]["scene"] = snap["entry_scene"]
@@ -1059,7 +1059,7 @@ class QuestEngine:
         flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
         return RollbackResult(
             success=True,
-            message=f"Откат к главе «{snap['title']}» (точка входа: {snap['entry_scene']}).",
+            message=f"Rolled back to chapter «{snap['title']}» (entry: {snap['entry_scene']}).",
             restored_flags_summary=flags_txt,
             scene_view=view,
         )
@@ -1069,7 +1069,7 @@ class QuestEngine:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
-            return RollbackResult(success=False, message="Квест не найден.")
+            return RollbackResult(success=False, message="Quest not found.")
 
         qdef, rec = self._ensure_record(uid, qid)
         scene_id = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
