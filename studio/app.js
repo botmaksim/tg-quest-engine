@@ -112,7 +112,7 @@
       scenes[sid] = {
         ...(isEndScene ? {
           is_ending: true,
-          is_victory: sc.is_victory !== undefined ? Boolean(sc.is_victory) : /victory|win|epilogue/i.test(`${sid} ${sc.ending_id || ''} ${sc.ending_title || ''}`),
+          is_victory: sc.is_victory !== undefined ? Boolean(sc.is_victory) : /(?:^|[^a-zA-Z])(victory|win|epilogue)(?:$|[^a-zA-Z])/i.test(`${sid} ${sc.ending_id || ''} ${sc.ending_title || ''}`),
           ending_id: sc.ending_id || sid,
           ending_title: sc.ending_title || '',
         } : {}),
@@ -134,7 +134,7 @@
                   sticker: r.sticker || '',
                   image: r.image || '',
                   countable: r.countable !== false,
-                  isVictory: /victory|win|epilogue/i.test(eid + ' ' + title),
+                  isVictory: r.is_victory !== undefined ? Boolean(r.is_victory) : /(?:^|[^a-zA-Z])(victory|win|epilogue)(?:$|[^a-zA-Z])/i.test(eid + ' ' + title),
                   chapterId: sceneToChap[sid] || (chapters[0] && chapters[0].id) || '',
                 };
               }
@@ -196,6 +196,7 @@
               r.ending = e.ending;
               if (e.ending_id) r.ending_id = e.ending_id;
               if (e.ending_title) r.ending_title = e.ending_title;
+              r.is_victory = Boolean(e.isVictory);
               if (e.sticker) r.sticker = e.sticker;
               if (e.image) r.image = e.image;
               if (e.countable === false) r.countable = false;
