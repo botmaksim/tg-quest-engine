@@ -89,6 +89,13 @@ class StudioTestSuite(unittest.TestCase):
         self.assertEqual(st2, 200)
         self.assertIn("state", step)
 
+        # Also test direct start_scene ("Test Here") jump
+        scenes_keys = list((ex["data"].get("scenes") or {}).keys())
+        if len(scenes_keys) >= 2:
+            st_j, sim_j = self._post("/api/sim/start", {"data": ex["data"], "start_scene": scenes_keys[1]})
+            self.assertEqual(st_j, 200)
+            self.assertEqual(sim_j["view"]["scene_id"], scenes_keys[1])
+
         with _OPENER.open(f"http://127.0.0.1:{self.port}/api/media?path=assets/bot_avatar.png") as resp:
             self.assertEqual(resp.status, 200)
             self.assertTrue(len(resp.read()) > 1000)
