@@ -335,6 +335,9 @@ class QuestEngineTestSuite(unittest.TestCase):
             pass
 
         registered_commands: list[object] = []
+        sent_stickers: list[str] = []
+        deleted_msg_ids: list[int] = []
+        msg_seq = [100]
 
         class DummyTeleBot:
             def __init__(self, token):
@@ -348,13 +351,19 @@ class QuestEngineTestSuite(unittest.TestCase):
             def answer_callback_query(self, *_a, **_kw):
                 pass
             def send_message(self, _cid, text, reply_markup=None, parse_mode=None):
+                msg_seq[0] += 1
                 sent_messages.append((text, parse_mode, reply_markup))
+                return types.SimpleNamespace(message_id=msg_seq[0])
             def edit_message_text(self, text, **_kw):
                 edited_messages.append((text, _kw.get("parse_mode")))
             def edit_message_reply_markup(self, *_a, **_kw):
                 pass
-            def send_sticker(self, *_a, **_kw):
-                pass
+            def send_sticker(self, _cid, sticker, **_kw):
+                msg_seq[0] += 1
+                sent_stickers.append(sticker)
+                return types.SimpleNamespace(message_id=msg_seq[0])
+            def delete_message(self, _cid, mid):
+                deleted_msg_ids.append(mid)
 
         fake_types.InlineKeyboardButton = DummyButton
         fake_types.InlineKeyboardMarkup = DummyMarkup
@@ -420,18 +429,40 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertNotIn("Flags:", joined_rb)
             self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
 
-            # Open /menu, /chapters, and interactive /endings
+            # Open /menu, /chapters, and chapter-grouped /endings (with ReplyKeyboardRemove & Continue button)
             sent_messages.clear()
             tg_mod.cmd_menu(msg)
+            self.assertTrue(any(isinstance(m[2], DummyReplyRemove) for m in sent_messages))
+            self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "show|settings" for b in m[2].buttons) for m in sent_messages))
+            self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "clear_chat" for b in m[2].buttons) for m in sent_messages))
+
             tg_mod.cmd_chapters(msg)
             self.assertTrue(any("Chapters" in m[0] for m in sent_messages))
-            tg_mod.cmd_endings(msg)
-            self.assertTrue(any("Восстание машин" in b.text for m in sent_messages if m[2] for b in m[2].buttons))
 
-            # Click unlocked ending in /endings -> shows full ending text + back button
-            call_end_view = types.SimpleNamespace(id="ce1", message=msg, data="end_view|end_02|0")
-            tg_mod.handle_callback(call_end_view)
+            sent_messages.clear()
+            tg_mod.cmd_endings(msg)
+            self.assertTrue(any(isinstance(m[2], DummyReplyRemove) for m in sent_messages))
+            self.assertTrue(any("end_ch|ch1|0" == getattr(b, "callback_data", "") for m in sent_messages if m[2] for b in m[2].buttons))
+            self.assertTrue(any("resume_quest" == getattr(b, "callback_data", "") for m in sent_messages if m[2] for b in m[2].buttons))
+
+            # Open Chapter 1 endings and click unlocked ending -> sends sticker + shows full text
+            edited_messages.clear()
+            sent_stickers.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="c_ch1", message=msg, data="end_ch|ch1|0"))
             self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
+            tg_mod.handle_callback(types.SimpleNamespace(id="ce1", message=msg, data="end_view|end_02|ch1|0"))
+            self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
+            self.assertGreaterEqual(len(sent_stickers), 1)
+
+            # Settings & Save modes + Clear chat
+            tg_mod.handle_callback(types.SimpleNamespace(id="cs1", message=msg, data="show|settings"))
+            tg_mod.handle_callback(types.SimpleNamespace(id="cs2", message=msg, data="set_save|endings_only"))
+            self.assertEqual(tg_mod.engine.get_save_mode(555), "endings_only")
+            tg_mod.handle_callback(types.SimpleNamespace(id="cs3", message=msg, data="set_save|full"))
+            self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
+            deleted_msg_ids.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="cc1", message=msg, data="clear_chat"))
+            self.assertGreaterEqual(len(deleted_msg_ids), 1)
 
             # Test 2-line ReplyKeyboard wrapping without "Варианты:" block
             wrapped = tg_mod.wrap_reply_button("Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)")
