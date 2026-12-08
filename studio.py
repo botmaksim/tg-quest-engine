@@ -218,10 +218,14 @@ def _scan_local_sticker_packs() -> list[dict[str, Any]]:
     return packs
 
 
-def _collect_quest_sticker_refs() -> list[dict[str, Any]]:
+def _collect_quest_sticker_refs(
+    by_id: dict[str, Any] | None = None, exclude_refs: set[str] | None = None
+) -> list[dict[str, Any]]:
     """Collect unique sticker references already embedded in quests/*.json."""
     if not QUESTS_DIR.is_dir():
         return []
+    by_id = by_id or {}
+    exclude = exclude_refs or set()
     found: dict[str, dict[str, Any]] = {}
     for qpath in sorted(QUESTS_DIR.glob("*.json")):
         try:
@@ -230,13 +234,14 @@ def _collect_quest_sticker_refs() -> list[dict[str, Any]]:
             continue
         for item in collect_quest_endings(data).values():
             ref = str(item.get("sticker") or "").strip()
-            if ref and ref not in found:
+            if ref and ref not in found and ref not in exclude:
+                meta = by_id.get(ref) or {}
                 found[ref] = {
                     "ref": ref,
-                    "emoji": "",
+                    "emoji": str(meta.get("emoji") or ""),
                     "label": f"{qpath.stem}: {item.get('title') or item.get('id')}",
-                    "is_video": ref.lower().endswith(".webm"),
-                    "is_animated": False,
+                    "is_video": meta.get("kind") == "video" or ref.lower().endswith(".webm"),
+                    "is_animated": meta.get("kind") == "tgs",
                     "preview_url": _sticker_preview_url(ref),
                 }
     return list(found.values())
@@ -346,7 +351,8 @@ def _build_stickers_catalog_response() -> dict[str, Any]:
             st["has_preview"] = True
             st["preview_reason"] = "local"
         packs.append(lpack)
-    quest_refs = _collect_quest_sticker_refs()
+    seen_refs = {st["ref"] for pk in packs for st in pk.get("stickers") or [] if st.get("ref")}
+    quest_refs = _collect_quest_sticker_refs(by_id=by_id, exclude_refs=seen_refs)
     if quest_refs:
         for st in quest_refs:
             can_prev, prev_reason = _sticker_preview_status(st["ref"], by_id, has_token)

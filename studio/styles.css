@@ -277,6 +277,8 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 4px;
 }
+button.sticker-preview-box.is-zoomable { cursor: zoom-in; }
+button.sticker-preview-box.is-zoomable:hover { border-color: var(--accent); border-style: solid; }
 .sticker-preview-box img,
 .sticker-preview-box video {
   max-width: 100%; max-height: 100%; object-fit: contain; display: block;
@@ -328,13 +330,24 @@ dialog.sticker-dialog::backdrop {
   gap: 10px; align-content: start;
 }
 .sticker-tile {
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 8px 6px; border-radius: 10px;
+  position: relative;
+  border-radius: 10px;
   background: var(--surface-2); border: 2px solid var(--border);
-  cursor: pointer; text-align: center; min-height: 118px;
+  min-height: 118px;
 }
 .sticker-tile:hover { border-color: var(--accent); background: var(--surface-3); }
 .sticker-tile.selected { border-color: #10b981; background: rgba(16, 185, 129, 0.12); }
+.sticker-tile-select {
+  width: 100%; height: 100%; border: none; background: transparent; padding: 8px 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  cursor: pointer; text-align: center;
+}
+.sticker-tile-zoom {
+  position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0;
+  border-radius: 6px; border: 1px solid var(--border); background: rgba(15, 20, 28, 0.85);
+  color: var(--muted); font-size: 11px; line-height: 1; opacity: 0.72; cursor: zoom-in;
+}
+.sticker-tile:hover .sticker-tile-zoom, .sticker-tile-zoom:focus-visible { opacity: 1; color: #fff; border-color: var(--accent); }
 .sticker-tile-media {
   width: 76px; height: 76px; display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
@@ -343,4 +356,38 @@ dialog.sticker-dialog::backdrop {
 .sticker-tile-lbl {
   font-size: 10.5px; color: var(--muted); max-width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+dialog.sticker-lightbox {
+  width: 96vw; height: 94vh; max-width: 96vw; max-height: 94vh;
+  margin: auto; padding: 18px 22px;
+  border: 1px solid var(--border-hi); border-radius: 16px;
+  background: rgba(13, 18, 26, 0.96); color: var(--text);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+dialog.sticker-lightbox[open] {
+  display: flex; flex-direction: column; gap: 12px;
+}
+dialog.sticker-lightbox:modal { overscroll-behavior: contain; }
+dialog.sticker-lightbox::backdrop {
+  background: rgba(3, 6, 10, 0.9);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.sticker-lightbox-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none;
+}
+.sticker-lightbox-stage {
+  flex: 1; min-height: 0; width: 100%;
+  display: flex; align-items: center; justify-content: center;
+  cursor: zoom-out;
+}
+.sticker-lightbox-stage img,
+.sticker-lightbox-stage video {
+  width: min(78vmin, 720px); height: min(78vmin, 720px);
+  max-width: 100%; max-height: 100%;
+  object-fit: contain; display: block;
+  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.65));
 }

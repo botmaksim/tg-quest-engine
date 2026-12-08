@@ -1074,7 +1074,10 @@
     if (!boxEl) return;
     const s = String(ref || '').trim();
     boxEl.innerHTML = '';
+    boxEl.classList.remove('is-zoomable');
+    boxEl.onclick = null;
     if (!s) {
+      boxEl.title = '';
       const empty = document.createElement('div');
       empty.className = 'sticker-empty';
       empty.textContent = 'Нет стикера';
@@ -1084,6 +1087,7 @@
     }
     const meta = state.stickers.index[s] || {};
     if (!canRenderStickerPreview(s)) {
+      boxEl.title = '';
       const empty = document.createElement('div');
       empty.className = 'sticker-empty';
       empty.textContent = meta.preview_reason === 'tgs_only' ? '🎭 .tgs (без миниатюры)' : '🎭 Нужен BOT_TOKEN в .env';
@@ -1091,6 +1095,8 @@
     } else {
       const showFallback = async (failedRef) => {
         boxEl.innerHTML = '';
+        boxEl.classList.remove('is-zoomable');
+        boxEl.onclick = null;
         const msg = document.createElement('div');
         msg.className = 'sticker-empty';
         msg.textContent = meta.isAnimated ? '🎭 .tgs стикер (нет превью)' : '⏳ Нет превью в кэше';
@@ -1106,6 +1112,9 @@
         boxEl.appendChild(msg);
       };
       boxEl.appendChild(buildStickerMediaEl(s, showFallback));
+      boxEl.classList.add('is-zoomable');
+      boxEl.title = 'Кликните, чтобы открыть стикер на весь экран';
+      boxEl.onclick = () => openStickerLightbox(s);
     }
     if (capEl) {
       const parts = [];
@@ -1148,7 +1157,9 @@
       state.stickers.packs.forEach((pk) => {
         (pk.stickers || []).forEach((st) => {
           const ref = String(st.ref || st.file_id || '').trim();
-          if (ref) idx[ref] = { ...st, packId: pk.id, packTitle: pk.title, source: pk.source };
+          if (ref && (!idx[ref] || idx[ref].source === 'quest')) {
+            idx[ref] = { ...st, packId: pk.id, packTitle: pk.title, source: pk.source };
+          }
         });
       });
       state.stickers.index = idx;
@@ -1177,7 +1188,7 @@
         </div>
       </div>
       <div class="sticker-preview-stage">
-        <div class="sticker-preview-box" data-st="preview"></div>
+        <button type="button" class="sticker-preview-box" data-st="preview"></button>
         <div class="sticker-meta-col">
           <div class="sticker-meta-caption" data-st="caption"></div>
           <input id="${escAttr(inputId)}" type="text" value="${escAttr(targetObj.sticker || '')}" placeholder="file_id, URL, or assets/stickers/...">
@@ -1875,9 +1886,12 @@
     if (data.ending_text) {
       const endImg = resolveMediaSrc(data.image);
       if (endImg) html += `<img src="${escAttr(endImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
-      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}${data.sticker ? '<div id="simStickerPreview" class="sticker-preview-box" style="margin-top:8px;"></div>' : ''}</div>`;
+      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}${data.sticker ? '<button type="button" id="simStickerPreview" class="sticker-preview-box" style="margin-top:8px;"></button>' : ''}</div>`;
     }
     html += `<div style="font-size:11.5px;color:var(--muted)">Scene: <b>${escHtml(v.scene_id)}</b> | Chapter: ${escHtml(v.chapter_title)} | Endings: ${v.unlocked_endings}/${v.total_endings}</div>`;
+    if (!data.ending_text && data.sticker) {
+      html += `<button type="button" id="simSceneStickerPreview" class="sticker-preview-box" style="margin-top:4px;"></button>`;
+    }
     const scImg = resolveMediaSrc(v.image);
     if (scImg) html += `<img src="${escAttr(scImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
     html += `<div class="sim-bubble">${escHtml(v.text)}</div><div class="sim-opts">`;
@@ -1887,6 +1901,8 @@
     body.innerHTML = html;
     if (data.ending_text && data.sticker) {
       mountStickerPreview(document.getElementById('simStickerPreview'), null, data.sticker);
+    } else if (!data.ending_text && data.sticker) {
+      mountStickerPreview(document.getElementById('simSceneStickerPreview'), null, data.sticker);
     }
     body.querySelectorAll('[data-opt]').forEach((btn) => { btn.onclick = () => simChoose(v.scene_id, Number(btn.dataset.opt)); });
     const rb = document.getElementById('btnSimRbFail');
@@ -2541,10 +2557,13 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
 
       const activeSticker = curObj ? String(curObj.sticker || '').trim() : '';
       items.slice(0, 400).forEach((item) => {
-        const tile = document.createElement('button');
-        tile.type = 'button';
+        const tile = document.createElement('div');
         tile.className = `sticker-tile ${activeSticker && activeSticker === item.ref ? 'selected' : ''}`;
-        tile.title = `${item.packTitle}\n${item.ref}`;
+
+        const selectBtn = document.createElement('button');
+        selectBtn.type = 'button';
+        selectBtn.className = 'sticker-tile-select';
+        selectBtn.title = curObj ? `${item.packTitle}\nКлик: назначить стикер` : `${item.packTitle}\nКлик: открыть на весь экран`;
 
         const mediaWrap = document.createElement('div');
         mediaWrap.className = 'sticker-tile-media';
@@ -2560,12 +2579,13 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
         lbl.className = 'sticker-tile-lbl';
         lbl.textContent = item.label || item.emoji || item.packTitle || 'Sticker';
 
-        tile.appendChild(mediaWrap);
-        tile.appendChild(lbl);
-        tile.onclick = () => {
+        selectBtn.appendChild(mediaWrap);
+        selectBtn.appendChild(lbl);
+        selectBtn.onclick = () => {
           const obj = getTargetObj(state.stickers.modalTarget);
           if (!obj) {
-            setStickerDlgMsg(`Скопирован / выбран: ${item.ref}`, 'ok');
+            if (canRenderStickerPreview(item.ref)) openStickerLightbox(item.ref);
+            else setStickerDlgMsg(`Выбран: ${item.ref}`, 'ok');
             return;
           }
           obj.sticker = item.ref;
@@ -2585,9 +2605,70 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
           renderUml();
           if (stickerDlg && typeof stickerDlg.close === 'function') stickerDlg.close('selected');
         };
+        tile.appendChild(selectBtn);
+
+        if (canRenderStickerPreview(item.ref)) {
+          const zoomBtn = document.createElement('button');
+          zoomBtn.type = 'button';
+          zoomBtn.className = 'sticker-tile-zoom';
+          zoomBtn.title = 'Открыть на весь экран';
+          zoomBtn.setAttribute('aria-label', 'Открыть на весь экран');
+          zoomBtn.textContent = '🔍';
+          zoomBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            openStickerLightbox(item.ref);
+          };
+          tile.appendChild(zoomBtn);
+        }
+
         grid.appendChild(tile);
       });
     };
+
+    const lightboxDlg = document.getElementById('stickerLightbox');
+    const lightboxStage = document.getElementById('stickerLightboxStage');
+    const lightboxCap = document.getElementById('stickerLightboxCaption');
+
+    window.openStickerLightboxImpl = (ref) => {
+      const s = String(ref || '').trim();
+      if (!s || !lightboxDlg || !lightboxStage) return;
+      const meta = state.stickers.index[s] || {};
+      lightboxStage.innerHTML = '';
+      lightboxStage.appendChild(buildStickerMediaEl(s, () => {
+        lightboxStage.innerHTML = '<div class="sticker-empty" style="font-size:15px;">Не удалось загрузить стикер в полном размере</div>';
+      }));
+      lightboxStage.onclick = () => {
+        if (typeof lightboxDlg.close === 'function') lightboxDlg.close('backdrop');
+      };
+      if (lightboxCap) {
+        const parts = [];
+        if (meta.emoji) parts.push(meta.emoji);
+        if (meta.packTitle) parts.push(meta.packTitle);
+        const shortRef = s.length > 32 ? `${s.slice(0, 14)}…${s.slice(-10)}` : s;
+        parts.push(shortRef);
+        lightboxCap.textContent = parts.join(' • ');
+      }
+      if (typeof lightboxDlg.showModal === 'function') lightboxDlg.showModal();
+    };
+
+    const attachDialogLightDismiss = (dlg) => {
+      if (!dlg || !dlg.addEventListener) return;
+      dlg.addEventListener('close', () => { dlg.returnValue = ''; });
+      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+        let pressedOutside = false;
+        const outside = (ev) => {
+          const r = dlg.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        dlg.addEventListener('pointerdown', (ev) => { pressedOutside = outside(ev); });
+        dlg.addEventListener('pointerup', (ev) => { if (pressedOutside && outside(ev)) dlg.close(); });
+      }
+    };
+    attachDialogLightDismiss(stickerDlg);
+    attachDialogLightDismiss(lightboxDlg);
+
+    const btnLbClose = document.getElementById('btnStickerLightboxClose');
+    if (btnLbClose && lightboxDlg) btnLbClose.onclick = () => lightboxDlg.close('cancel');
 
     window.openStickerPickerImpl = async (targetMeta) => {
       if (targetMeta) {
@@ -2612,19 +2693,6 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       window.renderStickerModalContents();
       if (stickerDlg && typeof stickerDlg.showModal === 'function') stickerDlg.showModal();
     };
-
-    if (stickerDlg && stickerDlg.addEventListener) {
-      stickerDlg.addEventListener('close', () => { stickerDlg.returnValue = ''; });
-      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
-        let pressedOutside = false;
-        const outside = (ev) => {
-          const r = stickerDlg.getBoundingClientRect();
-          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
-        };
-        stickerDlg.addEventListener('pointerdown', (ev) => { pressedOutside = outside(ev); });
-        stickerDlg.addEventListener('pointerup', (ev) => { if (pressedOutside && outside(ev)) stickerDlg.close(); });
-      }
-    }
 
     const bindEl = (id) => document.getElementById(id);
     if (bindEl('btnStickers')) bindEl('btnStickers').onclick = () => window.openStickerPickerImpl(null);
@@ -2793,6 +2861,10 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
 
   function openStickerPicker(targetMeta) {
     if (typeof window.openStickerPickerImpl === 'function') window.openStickerPickerImpl(targetMeta);
+  }
+
+  function openStickerLightbox(ref) {
+    if (typeof window.openStickerLightboxImpl === 'function') window.openStickerLightboxImpl(ref);
   }
 
   if (typeof window !== 'undefined') {
