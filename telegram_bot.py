@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import textwrap
+import threading
 import telebot
 from dotenv import load_dotenv
 from telebot.types import (
@@ -54,22 +55,33 @@ def _track_incoming(message) -> None:
         _track_msg_id(message.chat.id, getattr(message, "message_id", None), kind="scene")
 
 
-def _cleanup_chat_before_turn(chat_id: int, include_endings: bool = False) -> None:
+def _pop_cleanup_ids(chat_id: int, include_endings: bool = False) -> list[int]:
     mode = engine.get_save_mode(chat_id)
     if mode == "full" and not include_endings:
-        return
+        return []
+    mids: list[int] = []
     if mode in {"endings_only", "none"}:
-        for mid in SCENE_MSG_IDS.pop(chat_id, []):
-            try:
-                bot.delete_message(chat_id, mid)
-            except Exception:
-                pass
+        mids.extend(SCENE_MSG_IDS.pop(chat_id, []))
     if mode == "none" or include_endings:
-        for mid in ENDING_MSG_IDS.pop(chat_id, []):
+        mids.extend(ENDING_MSG_IDS.pop(chat_id, []))
+    return mids
+
+
+def _delete_msg_ids_async(chat_id: int, mids: list[int]) -> None:
+    if not mids:
+        return
+
+    def _run() -> None:
+        for mid in mids:
             try:
                 bot.delete_message(chat_id, mid)
             except Exception:
                 pass
+
+    if os.getenv("QUEST_SYNC_DELETE") == "1":
+        _run()
+    else:
+        threading.Thread(target=_run, daemon=True).start()
 
 
 def _hide_reply_keyboard(chat_id: int) -> None:
@@ -517,13 +529,14 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
     if not res.valid:
         return
 
-    _cleanup_chat_before_turn(chat_id)
+    old_ids = _pop_cleanup_ids(chat_id)
 
     for note in res.messages:
         _send_html(chat_id, _esc(note))
 
     if res.ending_triggered:
         send_ending_outcome(chat_id, res)
+        _delete_msg_ids_async(chat_id, old_ids)
         return
 
     if getattr(res, "image", None):
@@ -536,6 +549,7 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
             bot.send_message(chat_id, f"[Sticker placeholder: {res.sticker}]")
 
     send_scene_view(chat_id, res.scene_view, show_chapter_splash=res.chapter_changed)
+    _delete_msg_ids_async(chat_id, old_ids)
 
 
 @bot.message_handler(commands=["start"])
@@ -713,12 +727,13 @@ def handle_callback(call):
     if data == "restart":
         _safe_answer(call.id)
         _clear_markup(chat_id, msg_id)
-        _cleanup_chat_before_turn(chat_id, include_endings=(engine.get_save_mode(chat_id) == "none"))
+        old_ids = _pop_cleanup_ids(chat_id, include_endings=(engine.get_save_mode(chat_id) == "none"))
         qid = _ensure_active_quest(chat_id)
         if qid:
             qdef = engine.quests[qid]
             _send_html(chat_id, _esc(qdef.data.get("initial_message", "Welcome to the game!")))
             send_scene_view(chat_id, engine.restart_quest(chat_id, qid, keep_chapters=False), show_chapter_splash=True)
+        _delete_msg_ids_async(chat_id, old_ids)
         return
 
     if data.startswith("rb|"):
@@ -785,10 +800,11 @@ def handle_text_choice(message):
         return
 
     if incoming == _norm(RETURN_TO_FAIL_LABEL) or incoming == "Return to fail spot":
-        _cleanup_chat_before_turn(chat_id)
+        old_ids = _pop_cleanup_ids(chat_id)
         res = engine.rollback_to_fail(chat_id, qid)
         if res.success:
             send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
+        _delete_msg_ids_async(chat_id, old_ids)
         return
 
     view = engine.get_current_view(chat_id, qid)
