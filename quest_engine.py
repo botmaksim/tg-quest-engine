@@ -860,7 +860,13 @@ class QuestEngine:
             exp_title = (matched_item.get("ending_title") if matched_item else None) or scene_info.get("ending_title")
             eid, etitle = resolve_ending_identity(text, explicit_id=exp_id, explicit_title=exp_title, prefix=f"scene_{scene_id}")
             ending_title = etitle
-            ending_unlocked_now = self._record_ending_in_mem(qdef, rec, eid, etitle, is_victory=True)
+            ending_unlocked_now = self._record_ending_in_mem(
+                qdef,
+                rec,
+                eid,
+                etitle,
+                is_victory=bool((matched_item or {}).get("is_victory", scene_info.get("is_victory", True))),
+            )
             self._save_record(uid, qid, rec)
 
         return SceneView(
