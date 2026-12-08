@@ -95,10 +95,10 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .uml-edge.selected { stroke: #60a5fa !important; stroke-width: 3.2; filter: drop-shadow(0 0 6px rgba(59,130,246,0.6)); }
 .uml-edge.connected-out { stroke: #38bdf8 !important; stroke-width: 2.8; }
 .uml-edge.connected-in { stroke: #a78bfa !important; stroke-width: 2.8; }
-.uml-edge.influence { stroke: #10b981; stroke-width: 1.7; stroke-dasharray: 5 5; opacity: 0.46; }
-.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.6; stroke-dasharray: 6 4; opacity: 1; filter: drop-shadow(0 0 4px rgba(16,185,129,0.5)); }
-.uml-edge.dimmed { opacity: 0.16; }
-.uml-edge.influence.dimmed { opacity: 0.18; }
+.uml-edge.influence { stroke: #10b981; stroke-width: 1.7; stroke-dasharray: 5 5; opacity: 0.48; }
+.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.6; stroke-dasharray: 6 4; opacity: 0.98; filter: drop-shadow(0 0 4px rgba(16,185,129,0.45)); }
+.uml-edge.dimmed { opacity: 0.14; }
+.uml-edge.influence.dimmed { opacity: 0.22; }
 .edge-pill {
   cursor: pointer; pointer-events: all;
 }
