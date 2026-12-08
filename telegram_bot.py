@@ -301,9 +301,9 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
         _hide_reply_keyboard(chat_id)
     mode = engine.get_save_mode(chat_id)
     modes = [
-        ("full", "💬 Keep full chat history"),
-        ("endings_only", "🏆 Keep endings + current scene"),
-        ("none", "🧹 Clean chat (delete old & endings)"),
+        ("full", "💬 Keep full history"),
+        ("endings_only", "🏆 Keep endings"),
+        ("none", "🧹 Don't keep history"),
     ]
     markup = InlineKeyboardMarkup(row_width=1)
     for key, label in modes:
