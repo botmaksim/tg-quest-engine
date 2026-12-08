@@ -17,6 +17,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -31,6 +32,7 @@ from quest_engine import (
     QuestEngine,
     build_chapter_index,
     collect_quest_endings,
+    encode_state,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -452,14 +454,20 @@ class SimSessionManager:
         sid = uuid.uuid4().hex[:12]
         view = engine.start_quest(1, "sim", preserve_progress=False)
         if start_scene and start_scene in clean_data.get("scenes", {}):
-            _, rec = engine._ensure_record(1, "sim")
-            rec["current_scene"] = start_scene
-            qdef = engine.quests["sim"]
-            ch_id = qdef.scene_to_chapter.get(start_scene, {}).get("id")
-            if ch_id:
-                rec["current_chapter_id"] = ch_id
-                if ch_id not in rec["unlocked_chapters"]:
-                    rec["unlocked_chapters"].append(ch_id)
+            qdef, rec = engine._ensure_record(1, "sim")
+            rec["state"]["scene"] = start_scene
+            ch = qdef.chapter_for_scene(start_scene)
+            if ch["id"] not in rec["chapter_snapshots"]:
+                rec["chapter_snapshots"][ch["id"]] = {
+                    "chapter_id": ch["id"],
+                    "chapter_order": ch["order"],
+                    "title": ch["title"],
+                    "entry_scene": start_scene,
+                    "state": encode_state(rec["state"]),
+                    "choices": [],
+                    "step_history": [],
+                    "updated_at": time.time(),
+                }
             engine._save_record(1, "sim", rec)
             view = engine.get_current_view(1, "sim")
 
