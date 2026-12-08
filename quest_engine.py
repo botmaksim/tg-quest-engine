@@ -392,14 +392,19 @@ class ProgressStore:
                     user_id TEXT PRIMARY KEY,
                     active_quest TEXT,
                     save_mode TEXT NOT NULL DEFAULT 'full',
+                    show_continue INTEGER NOT NULL DEFAULT 1,
                     updated_at REAL NOT NULL
                 )
                 """
             )
-            try:
-                self._conn.execute("ALTER TABLE user_sessions ADD COLUMN save_mode TEXT NOT NULL DEFAULT 'full'")
-            except sqlite3.OperationalError:
-                pass
+            for alter_sql in (
+                "ALTER TABLE user_sessions ADD COLUMN save_mode TEXT NOT NULL DEFAULT 'full'",
+                "ALTER TABLE user_sessions ADD COLUMN show_continue INTEGER NOT NULL DEFAULT 1",
+            ):
+                try:
+                    self._conn.execute(alter_sql)
+                except sqlite3.OperationalError:
+                    pass
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS quest_progress (
@@ -440,6 +445,28 @@ class ProgressStore:
                     updated_at = excluded.updated_at
                 """,
                 (str(user_id), clean, time.time()),
+            )
+            self._conn.commit()
+
+    def get_show_continue(self, user_id: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT show_continue FROM user_sessions WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+            return True if row is None or row["show_continue"] is None else bool(row["show_continue"])
+
+    def set_show_continue(self, user_id: str, show: bool) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO user_sessions (user_id, active_quest, show_continue, updated_at)
+                VALUES (?, NULL, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    show_continue = excluded.show_continue,
+                    updated_at = excluded.updated_at
+                """,
+                (str(user_id), 1 if show else 0, time.time()),
             )
             self._conn.commit()
 
@@ -628,6 +655,13 @@ class QuestEngine:
         clean = mode if mode in {"full", "endings_only", "none"} else "full"
         self.store.set_save_mode(uid, clean)
         return clean
+
+    def get_show_continue(self, user_id: str | int) -> bool:
+        return self.store.get_show_continue(str(user_id))
+
+    def set_show_continue(self, user_id: str | int, show: bool) -> bool:
+        self.store.set_show_continue(str(user_id), bool(show))
+        return bool(show)
 
     def _load_record(self, uid: str, quest_id: str) -> dict[str, Any] | None:
         return self.store.load_progress(uid, quest_id)

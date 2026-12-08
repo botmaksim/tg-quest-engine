@@ -491,6 +491,15 @@ class QuestEngineTestSuite(unittest.TestCase):
             tg_mod.handle_callback(types.SimpleNamespace(id="cs4", message=msg, data="set_save|full"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
 
+            # Toggle Continue button off -> omitted from /menu, /chapters, /endings; toggle back on
+            tg_mod.handle_callback(types.SimpleNamespace(id="sc_off", message=msg, data="set_cont|0"))
+            self.assertFalse(tg_mod.engine.get_show_continue(555))
+            sent_messages.clear()
+            tg_mod.cmd_menu(msg)
+            self.assertFalse(any("resume_quest" == getattr(b, "callback_data", "") for m in sent_messages if m[2] for b in m[2].buttons))
+            tg_mod.handle_callback(types.SimpleNamespace(id="sc_on", message=msg, data="set_cont|1"))
+            self.assertTrue(tg_mod.engine.get_show_continue(555))
+
             # Test balanced ReplyKeyboard wrapping without "Варианты:" block
             wrapped = tg_mod.wrap_reply_button("Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)")
             self.assertIn("\n", wrapped)
