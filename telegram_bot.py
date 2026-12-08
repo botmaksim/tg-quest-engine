@@ -553,6 +553,18 @@ def cmd_menu(message):
     send_main_menu(message.chat.id)
 
 
+@bot.message_handler(commands=["settings"])
+def cmd_settings(message):
+    _track_incoming(message)
+    send_settings_menu(message.chat.id)
+
+
+@bot.message_handler(commands=["clear"])
+def cmd_clear(message):
+    _track_incoming(message)
+    clear_chat_history(message.chat.id)
+
+
 @bot.message_handler(commands=["choose"])
 def cmd_choose(message):
     _track_incoming(message)
@@ -817,6 +829,8 @@ if __name__ == "__main__":
             BotCommand("/endings", "Endings"),
             BotCommand("/continue", "Continue"),
             BotCommand("/choose", "Choose quest"),
+            BotCommand("/settings", "Settings"),
+            BotCommand("/clear", "Clear chat"),
         ]
     )
     print("Engine is running and ready...")
