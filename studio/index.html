@@ -37,6 +37,7 @@
       <button id="btnCmdPalette" type="button" title="Quick Jump &amp; Actions (Ctrl+K or /)">Ctrl+K</button>
       <button id="btnValidate" type="button">Validate</button>
       <button id="btnRunSim" class="primary" type="button" title="Run in Engine Simulator (Ctrl+Enter)">Test</button>
+      <button id="btnStickers" type="button" title="Browse &amp; Import Sticker Packs">Stickers</button>
       <button id="btnGuide" class="warn" type="button" title="Detailed Guide &amp; Examples (?)">?</button>
       <div class="v-sep"></div>
       <button id="btnImportJson" type="button" title="Import Quest JSON, .studio.json, or UML (.mmd, .puml)">Import</button>
@@ -240,6 +241,48 @@
     <div id="cmdList" class="cmd-list"></div>
   </div>
 </div>
+
+<!-- NATIVE STICKER PICKER & PACK IMPORTER DIALOG -->
+<dialog id="stickerModal" class="sticker-dialog" closedby="any" aria-labelledby="stickerModalTitle">
+  <div class="sticker-dlg-hdr">
+    <div>
+      <h1 id="stickerModalTitle" class="sticker-dlg-title">Stickers &amp; Pack Importer</h1>
+      <div id="stickerTargetInfo" class="sticker-target-info">Browse packs or click a Fail node first to assign stickers.</div>
+    </div>
+    <div class="row">
+      <span id="stickerBotBadge" class="nav-pill">Checking bot...</span>
+      <button id="btnStickerDlgClose" class="sm" type="button">Close (Esc)</button>
+    </div>
+  </div>
+
+  <div class="sticker-dlg-toolbar">
+    <div class="row" style="flex-wrap:wrap;">
+      <input id="stickerPackInp" class="col" type="text" placeholder="Paste https://t.me/addstickers/PackName (space/comma separated)...">
+      <button id="btnImportStickerPack" class="sm primary" type="button">Import TG Pack</button>
+      <button id="btnToggleManualIds" class="sm" type="button">Paste file_ids</button>
+      <button id="btnRefreshStickers" class="sm" type="button">Refresh</button>
+    </div>
+    <div id="stickerManualBox" class="subcard" style="display:none;margin-top:8px;">
+      <div class="row">
+        <input id="stickerManualTitle" type="text" value="My Stickers" placeholder="Pack title" style="max-width:190px;">
+        <button id="btnImportManualIds" class="sm primary" type="button">Import List</button>
+      </div>
+      <textarea id="stickerManualRaw" rows="3" placeholder="Paste file_id per line (or JSON array [{&quot;file_id&quot;: &quot;...&quot;, &quot;emoji&quot;: &quot;💀&quot;}])..."></textarea>
+    </div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap;">
+      <select id="stickerPackFilter" style="max-width:220px;">
+        <option value="all">All Packs</option>
+      </select>
+      <input id="stickerSearchInp" class="col" type="search" placeholder="Search by emoji, pack, filename, file_id..." autofocus>
+      <label class="row" style="font-size:11.5px;color:var(--muted);gap:5px;white-space:nowrap;">
+        <input id="stickerAutoNextChk" type="checkbox" style="width:auto;"> Auto-next unstickered Fail
+      </label>
+    </div>
+    <div id="stickerDlgMsg" class="sticker-dlg-msg"></div>
+  </div>
+
+  <div id="stickerGrid" class="sticker-grid"></div>
+</dialog>
 
 <script src="/app.js"></script>
 </body>

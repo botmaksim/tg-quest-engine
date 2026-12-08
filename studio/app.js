@@ -36,6 +36,16 @@
       sessionId: null,
       lastPayload: null,
     },
+    stickers: {
+      loaded: false,
+      botConfigured: false,
+      packs: [],
+      index: {},
+      modalTarget: null,
+      packFilter: 'all',
+      query: '',
+      autoNext: false,
+    },
   };
 
   function createBlankProject() {
@@ -115,6 +125,7 @@
           is_victory: sc.is_victory !== undefined ? Boolean(sc.is_victory) : /(?:^|[^a-zA-Z])(victory|win|epilogue)(?:$|[^a-zA-Z])/i.test(`${sid} ${sc.ending_id || ''} ${sc.ending_title || ''}`),
           ending_id: sc.ending_id || sid,
           ending_title: sc.ending_title || '',
+          ...(sc.sticker ? { sticker: String(sc.sticker) } : {}),
         } : {}),
         text: Array.isArray(sc.text) ? sc.text : [{ default: true, value: String(sc.text || '') }],
         ...(sc.image ? { image: JSON.parse(JSON.stringify(sc.image)) } : {}),
@@ -176,6 +187,7 @@
           ...(sc.is_victory !== undefined ? { is_victory: Boolean(sc.is_victory) } : {}),
           ...(sc.ending_id ? { ending_id: sc.ending_id } : {}),
           ...(sc.ending_title ? { ending_title: sc.ending_title } : {}),
+          ...(sc.sticker ? { sticker: sc.sticker } : {}),
         } : {}),
         text: (sc.text || []).map((t) => ({ ...t })),
         ...(sc.image ? { image: sc.image } : {}),
@@ -227,10 +239,11 @@
 
   function estimateNodeHeight(proj, id) {
     if (proj.scenes[id]) {
-      const n = (proj.scenes[id].options || []).length;
-      return 112 + Math.min(n, 4) * 26 + (n > 4 ? 16 : 0);
+      const sc = proj.scenes[id];
+      const n = (sc.options || []).length;
+      return 112 + Math.min(n, 4) * 26 + (n > 4 ? 16 : 0) + (sc.is_ending && sc.sticker ? 20 : 0);
     }
-    return 115;
+    return proj.endings[id] && proj.endings[id].sticker ? 132 : 115;
   }
 
   function autoLayoutProject(proj) {
@@ -573,6 +586,23 @@
       return 'dimmed';
     };
 
+    const renderNodeStickerBadge = (ref) => {
+      const s = String(ref || '').trim();
+      if (!s) return '';
+      const meta = state.stickers.index[s] || {};
+      const showThumb = canRenderStickerPreview(s) && !(meta.isVideo || meta.is_video) && !/\.webm(?:$|\?)/i.test(s) && !(meta.isAnimated || meta.is_animated);
+      const thumb = showThumb
+        ? `<img class="sticker-node-thumb" src="${escAttr(resolveStickerPreview(s))}" alt="" loading="lazy" decoding="async">`
+        : '';
+      return `<div class="sticker-node-badge" title="${escAttr(s)}">${thumb}<span>${escHtml(meta.emoji || '🎭')} Sticker</span></div>`;
+    };
+
+    const bindBadgeImgErrors = (el) => {
+      el.querySelectorAll('.sticker-node-thumb').forEach((img) => {
+        img.addEventListener('error', () => { img.style.display = 'none'; });
+      });
+    };
+
     Object.entries(p.scenes).forEach(([sid, sc]) => {
       const pos = p.layout[sid] || { x: 80, y: 80 };
       const el = document.createElement('div');
@@ -594,11 +624,12 @@
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>
           ${pill}
         </div>
-        <div class="uml-node-body">${escHtml(txt)}</div>
+        <div class="uml-node-body">${escHtml(txt)}${sc.is_ending ? renderNodeStickerBadge(sc.sticker) : ''}</div>
         ${(sc.options || []).length ? `<div class="uml-node-opts">${optChips}${more}</div>` : ''}
         <div class="uml-port" title="Click or drag to link to another node"></div>
       `;
 
+      bindBadgeImgErrors(el);
       el.querySelectorAll('.uml-opt-chip').forEach((chip) => {
         chip.addEventListener('mousedown', (ev) => ev.stopPropagation());
         chip.addEventListener('click', (ev) => {
@@ -626,8 +657,9 @@
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(e.ending_title || eid)}</span>
           <span class="nav-pill ${e.isVictory ? 'win' : 'end'}">${e.isVictory ? 'Victory' : 'Fail'}</span>
         </div>
-        <div class="uml-node-body">${escHtml(e.ending || '(ending text)')}</div>
+        <div class="uml-node-body">${escHtml(e.ending || '(ending text)')}${renderNodeStickerBadge(e.sticker)}</div>
       `;
+      bindBadgeImgErrors(el);
       el.addEventListener('mousedown', (ev) => onUmlNodeMouseDown(ev, eid));
       nodesLayer.appendChild(el);
     });
@@ -1000,13 +1032,212 @@
     };
   }
 
+  function resolveStickerPreview(ref) {
+    const s = String(ref || '').trim();
+    if (!s) return '';
+    if (s.startsWith('http://') || s.startsWith('https://')) return s;
+    return `/api/sticker-preview?ref=${encodeURIComponent(s)}`;
+  }
+
+  function canRenderStickerPreview(ref) {
+    const s = String(ref || '').trim();
+    if (!s) return false;
+    const meta = state.stickers.index[s];
+    if (meta && meta.has_preview === false) return false;
+    if (s.startsWith('http://') || s.startsWith('https://') || s.includes('/') || /\.(webp|png|jpe?g|gif|webm)$/i.test(s)) return true;
+    return Boolean(state.stickers.botConfigured) || Boolean(meta && meta.has_preview);
+  }
+
+  function buildStickerMediaEl(ref, onFailInfo) {
+    const s = String(ref || '').trim();
+    const meta = state.stickers.index[s] || {};
+    const isVideo = Boolean(meta.isVideo || meta.is_video) || /\.webm(?:$|\?)/i.test(s);
+    const el = document.createElement(isVideo ? 'video' : 'img');
+    el.src = resolveStickerPreview(s);
+    if (isVideo) {
+      el.autoplay = true;
+      el.loop = true;
+      el.muted = true;
+      el.playsInline = true;
+    } else {
+      el.alt = '';
+      el.loading = 'lazy';
+      el.decoding = 'async';
+    }
+    el.addEventListener('error', () => {
+      if (typeof onFailInfo === 'function') onFailInfo(s);
+    });
+    return el;
+  }
+
+  function mountStickerPreview(boxEl, capEl, ref) {
+    if (!boxEl) return;
+    const s = String(ref || '').trim();
+    boxEl.innerHTML = '';
+    if (!s) {
+      const empty = document.createElement('div');
+      empty.className = 'sticker-empty';
+      empty.textContent = 'Нет стикера';
+      boxEl.appendChild(empty);
+      if (capEl) capEl.textContent = 'Выбери из пака, нажми 🎲 или вставь file_id / путь.';
+      return;
+    }
+    const meta = state.stickers.index[s] || {};
+    if (!canRenderStickerPreview(s)) {
+      const empty = document.createElement('div');
+      empty.className = 'sticker-empty';
+      empty.textContent = meta.preview_reason === 'tgs_only' ? '🎭 .tgs (без миниатюры)' : '🎭 Нужен BOT_TOKEN в .env';
+      boxEl.appendChild(empty);
+    } else {
+      const showFallback = async (failedRef) => {
+        boxEl.innerHTML = '';
+        const msg = document.createElement('div');
+        msg.className = 'sticker-empty';
+        msg.textContent = meta.isAnimated ? '🎭 .tgs стикер (нет превью)' : '⏳ Нет превью в кэше';
+        try {
+          const resp = await fetch(`/api/sticker-preview?ref=${encodeURIComponent(failedRef)}`);
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            if (err && err.code === 'no_token') msg.textContent = 'Нужен BOT_TOKEN в .env или импорт пака';
+            else if (err && err.code === 'tgs_only') msg.textContent = '🎭 .tgs (без миниатюры)';
+            else if (err && err.code === 'tg_unreachable') msg.textContent = 'file_id от другого бота / недоступен';
+          }
+        } catch (_e) { /* keep default message */ }
+        boxEl.appendChild(msg);
+      };
+      boxEl.appendChild(buildStickerMediaEl(s, showFallback));
+    }
+    if (capEl) {
+      const parts = [];
+      if (meta.emoji) parts.push(meta.emoji);
+      if (meta.packTitle) parts.push(meta.packTitle);
+      const shortRef = s.length > 26 ? `${s.slice(0, 12)}…${s.slice(-8)}` : s;
+      parts.push(shortRef);
+      capEl.textContent = parts.join(' • ');
+    }
+  }
+
+  function getSelectableStickers(packFilter = 'all') {
+    const out = [];
+    (state.stickers.packs || []).forEach((pk) => {
+      if (packFilter !== 'all' && pk.id !== packFilter) return;
+      (pk.stickers || []).forEach((st) => {
+        out.push({ ...st, packId: pk.id, packTitle: pk.title, source: pk.source });
+      });
+    });
+    return out;
+  }
+
+  function getCyclePool() {
+    const primary = (state.stickers.packs || [])
+      .filter((pk) => pk.source !== 'quest')
+      .flatMap((pk) => (pk.stickers || []).map((st) => ({ ...st, packId: pk.id, packTitle: pk.title })));
+    return primary.length ? primary : getSelectableStickers('all');
+  }
+
+  async function fetchStickerCatalog(force = false) {
+    if (state.stickers.loaded && !force) return;
+    try {
+      const resp = await fetch('/api/stickers/catalog');
+      if (!resp || !resp.ok) return;
+      const data = await resp.json();
+      state.stickers.loaded = true;
+      state.stickers.botConfigured = Boolean(data.bot_configured);
+      state.stickers.packs = Array.isArray(data.packs) ? data.packs : [];
+      const idx = {};
+      state.stickers.packs.forEach((pk) => {
+        (pk.stickers || []).forEach((st) => {
+          const ref = String(st.ref || st.file_id || '').trim();
+          if (ref) idx[ref] = { ...st, packId: pk.id, packTitle: pk.title, source: pk.source };
+        });
+      });
+      state.stickers.index = idx;
+      if (document.getElementById('stickerModal') && document.getElementById('stickerModal').open) {
+        renderStickerModalContents();
+      }
+      if (state.uml.selection && (state.uml.selection.type === 'ending' || state.uml.selection.type === 'scene')) {
+        renderUmlInspector();
+      }
+      renderUmlCanvas();
+    } catch (_e) { /* offline / VM test */ }
+  }
+
+  function appendStickerEditorBlock(parentCard, targetObj, targetMeta, inputId, onChanged) {
+    const box = document.createElement('div');
+    box.className = 'sticker-card-box';
+    box.innerHTML = `
+      <div class="card-hdr" style="font-size:12px;">
+        <span>Sticker</span>
+        <div class="row" style="gap:4px;">
+          <button class="sm" data-st="prev" type="button" title="Previous sticker in loaded packs">◀</button>
+          <button class="sm" data-st="rand" type="button" title="Pick random sticker from loaded packs">🎲</button>
+          <button class="sm" data-st="next" type="button" title="Next sticker in loaded packs">▶</button>
+          <button class="sm primary" data-st="pick" type="button">Выбрать</button>
+          <button class="sm danger" data-st="clear" type="button" title="Clear sticker">&times;</button>
+        </div>
+      </div>
+      <div class="sticker-preview-stage">
+        <div class="sticker-preview-box" data-st="preview"></div>
+        <div class="sticker-meta-col">
+          <div class="sticker-meta-caption" data-st="caption"></div>
+          <input id="${escAttr(inputId)}" type="text" value="${escAttr(targetObj.sticker || '')}" placeholder="file_id, URL, or assets/stickers/...">
+        </div>
+      </div>
+    `;
+    const prevEl = box.querySelector('[data-st="preview"]');
+    const capEl = box.querySelector('[data-st="caption"]');
+    const inpEl = box.querySelector(`#${inputId}`);
+    const applyVal = (val) => {
+      const clean = String(val || '').trim();
+      if (clean) targetObj.sticker = clean; else delete targetObj.sticker;
+      if (inpEl) inpEl.value = clean;
+      mountStickerPreview(prevEl, capEl, clean);
+      saveLocal();
+      renderUmlCanvas();
+      if (typeof onChanged === 'function') onChanged(clean);
+    };
+
+    const cycle = (dir) => {
+      const pool = getCyclePool();
+      if (!pool.length) {
+        openStickerPicker(targetMeta);
+        return;
+      }
+      const curIdx = pool.findIndex((it) => it.ref === (targetObj.sticker || ''));
+      let nextIdx;
+      if (dir === 0) {
+        nextIdx = pool.length === 1 ? 0 : Math.floor(Math.random() * pool.length);
+        if (nextIdx === curIdx && pool.length > 1) nextIdx = (nextIdx + 1) % pool.length;
+      } else {
+        nextIdx = curIdx === -1 ? (dir > 0 ? 0 : pool.length - 1) : (curIdx + dir + pool.length) % pool.length;
+      }
+      applyVal(pool[nextIdx].ref);
+    };
+
+    box.querySelector('[data-st="prev"]').onclick = () => cycle(-1);
+    box.querySelector('[data-st="rand"]').onclick = () => cycle(0);
+    box.querySelector('[data-st="next"]').onclick = () => cycle(1);
+    box.querySelector('[data-st="clear"]').onclick = () => applyVal('');
+    box.querySelector('[data-st="pick"]').onclick = () => openStickerPicker(targetMeta);
+    inpEl.oninput = (e) => {
+      const val = e.target.value.trim();
+      if (val) targetObj.sticker = val; else delete targetObj.sticker;
+      mountStickerPreview(prevEl, capEl, val);
+      saveLocal();
+      renderUmlCanvas();
+    };
+
+    mountStickerPreview(prevEl, capEl, targetObj.sticker || '');
+    parentCard.appendChild(box);
+  }
+
   function renderSceneInspector(ed, sid) {
     const p = state.project;
     const sc = p.scenes[sid];
     const chapOpts = p.chapters.map((c) => `<option value="${escAttr(c.id)}" ${c.scenes.includes(sid) ? 'selected' : ''}>${escHtml(c.title)}</option>`).join('');
 
     ed.innerHTML = `
-      <div class="card">
+      <div class="card" id="scMainCard">
         <div class="card-hdr">
           <span>Scene Properties</span>
           <div class="row">
@@ -1114,6 +1345,13 @@
       renderUml();
     };
 
+    if (sc.is_ending) {
+      const mainCard = document.getElementById('scMainCard');
+      if (mainCard) {
+        appendStickerEditorBlock(mainCard, sc, { type: 'scene', id: sid, label: sc.ending_title || sid }, 'scStickerInp');
+      }
+    }
+
     renderIncomingAndFlagConnections(ed, sid);
   }
 
@@ -1193,8 +1431,7 @@
         <textarea id="endBodyInp" rows="5">${escHtml(end.ending || '')}</textarea>
         <label class="field-lbl">Image (path, URL, or Telegram file_id)</label>
         <input id="endImgInp" type="text" value="${escAttr(end.image || '')}" placeholder="e.g. assets/end.png or https://...">
-        <label class="field-lbl">Telegram Sticker file_id (optional)</label>
-        <input id="endStickerInp" type="text" value="${escAttr(end.sticker || '')}">
+        <div id="endStickerSlot"></div>
         <label class="row"><input id="endCountInp" type="checkbox" ${end.countable !== false ? 'checked' : ''} style="width:auto;"> Count in /endings</label>
         <label class="row"><input id="endWinInp" type="checkbox" ${end.isVictory ? 'checked' : ''} style="width:auto;"> Victory ending</label>
       </div>
@@ -1203,10 +1440,10 @@
     document.getElementById('endTitleInp').oninput = (e) => { end.ending_title = e.target.value; saveLocal(); renderUmlCanvas(); renderUmlNav(); };
     document.getElementById('endBodyInp').oninput = (e) => { end.ending = e.target.value; saveLocal(); renderUmlCanvas(); };
     document.getElementById('endImgInp').oninput = (e) => { end.image = e.target.value.trim(); saveLocal(); };
-    document.getElementById('endStickerInp').oninput = (e) => { end.sticker = e.target.value.trim(); saveLocal(); };
     document.getElementById('endCountInp').onchange = (e) => { end.countable = e.target.checked; saveLocal(); };
     document.getElementById('endWinInp').onchange = (e) => { end.isVictory = e.target.checked; saveLocal(); renderUml(); };
     document.getElementById('btnEndDel').onclick = () => deleteSelectedUmlNode();
+    appendStickerEditorBlock(document.getElementById('endStickerSlot'), end, { type: 'ending', id: eid, label: end.ending_title || eid }, 'endStickerInp');
     renderIncomingAndFlagConnections(ed, eid);
   }
 
@@ -1638,7 +1875,7 @@
     if (data.ending_text) {
       const endImg = resolveMediaSrc(data.image);
       if (endImg) html += `<img src="${escAttr(endImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
-      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}</div>`;
+      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}${data.sticker ? '<div id="simStickerPreview" class="sticker-preview-box" style="margin-top:8px;"></div>' : ''}</div>`;
     }
     html += `<div style="font-size:11.5px;color:var(--muted)">Scene: <b>${escHtml(v.scene_id)}</b> | Chapter: ${escHtml(v.chapter_title)} | Endings: ${v.unlocked_endings}/${v.total_endings}</div>`;
     const scImg = resolveMediaSrc(v.image);
@@ -1648,6 +1885,9 @@
     if (v.can_return_to_fail) html += `<button id="btnSimRbFail" class="sim-opt-btn" type="button">Return to fail spot</button>`;
     html += `</div><div class="sim-state-box">state = ${escHtml(JSON.stringify(data.state || {}, null, 2))}</div>`;
     body.innerHTML = html;
+    if (data.ending_text && data.sticker) {
+      mountStickerPreview(document.getElementById('simStickerPreview'), null, data.sticker);
+    }
     body.querySelectorAll('[data-opt]').forEach((btn) => { btn.onclick = () => simChoose(v.scene_id, Number(btn.dataset.opt)); });
     const rb = document.getElementById('btnSimRbFail');
     if (rb) rb.onclick = () => simRollback('fail');
@@ -2224,6 +2464,228 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       saveLocal(); renderUml(); setStatus(`Renamed ${oldId} -> ${clean}`, 'ok');
     };
 
+    // Sticker Picker & Pack Importer Modal (<dialog closedby="any">)
+    const stickerDlg = document.getElementById('stickerModal');
+    const setStickerDlgMsg = (msg, cls = 'muted') => {
+      const el = document.getElementById('stickerDlgMsg');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.className = `sticker-dlg-msg ${cls === 'ok' ? 'badge-ok' : cls === 'err' ? 'badge-err' : cls === 'warn' ? 'badge-warn' : ''}`;
+    };
+
+    const getTargetObj = (meta) => {
+      if (!meta) return null;
+      if (meta.type === 'ending') return state.project.endings[meta.id] || null;
+      if (meta.type === 'scene') return state.project.scenes[meta.id] || null;
+      return null;
+    };
+
+    const findNextUnstickeredFail = (excludeId) => {
+      const p = state.project;
+      const nextEnd = Object.entries(p.endings || {}).find(([eid, e]) => eid !== excludeId && !e.sticker);
+      if (nextEnd) return { type: 'ending', id: nextEnd[0], label: nextEnd[1].ending_title || nextEnd[0] };
+      const nextSc = Object.entries(p.scenes || {}).find(([sid, s]) => s.is_ending && sid !== excludeId && !s.sticker);
+      if (nextSc) return { type: 'scene', id: nextSc[0], label: nextSc[1].ending_title || nextSc[0] };
+      return null;
+    };
+
+    window.renderStickerModalContents = () => {
+      const botBadge = document.getElementById('stickerBotBadge');
+      if (botBadge) {
+        botBadge.textContent = state.stickers.botConfigured ? 'BOT_TOKEN: подключён' : 'BOT_TOKEN не задан (.env)';
+        botBadge.className = `nav-pill ${state.stickers.botConfigured ? 'win' : 'note'}`;
+      }
+      const targetInfo = document.getElementById('stickerTargetInfo');
+      const curTarget = state.stickers.modalTarget;
+      const curObj = getTargetObj(curTarget);
+      if (targetInfo) {
+        targetInfo.textContent = curTarget && curObj
+          ? `Назначаем стикер для: ${curTarget.label || curTarget.id}`
+          : 'Режим просмотра — кликните по ноде фейла/концовки, чтобы назначать стикер в 1 клик.';
+      }
+
+      const sel = document.getElementById('stickerPackFilter');
+      if (sel) {
+        const packs = state.stickers.packs || [];
+        const total = packs.reduce((acc, pk) => acc + (pk.stickers || []).length, 0);
+        const curVal = state.stickers.packFilter || 'all';
+        sel.innerHTML = `<option value="all">Все паки (${total})</option>`;
+        packs.forEach((pk) => {
+          const opt = document.createElement('option');
+          opt.value = pk.id;
+          opt.textContent = `${pk.title} (${(pk.stickers || []).length})`;
+          sel.appendChild(opt);
+        });
+        if ([...sel.options].some((o) => o.value === curVal)) sel.value = curVal;
+        else state.stickers.packFilter = 'all';
+      }
+
+      const grid = document.getElementById('stickerGrid');
+      if (!grid) return;
+      grid.innerHTML = '';
+      const q = (state.stickers.query || '').trim().toLowerCase();
+      const items = getSelectableStickers(state.stickers.packFilter || 'all').filter((it) => {
+        if (!q) return true;
+        return `${it.emoji || ''} ${it.label || ''} ${it.packTitle || ''} ${it.ref || ''}`.toLowerCase().includes(q);
+      });
+
+      if (!items.length) {
+        const emptyMsg = document.createElement('div');
+        emptyMsg.style.cssText = 'grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; line-height: 1.5; padding: 12px 4px;';
+        emptyMsg.textContent = state.stickers.packs.length
+          ? 'По фильтру ничего не найдено.'
+          : 'Пока нет загруженных паков. Вставьте ссылку https://t.me/addstickers/... (при заданном BOT_TOKEN в .env) или сложите .webp/.png/.webm в папку assets/stickers/<pack>/.';
+        grid.appendChild(emptyMsg);
+        return;
+      }
+
+      const activeSticker = curObj ? String(curObj.sticker || '').trim() : '';
+      items.slice(0, 400).forEach((item) => {
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = `sticker-tile ${activeSticker && activeSticker === item.ref ? 'selected' : ''}`;
+        tile.title = `${item.packTitle}\n${item.ref}`;
+
+        const mediaWrap = document.createElement('div');
+        mediaWrap.className = 'sticker-tile-media';
+        if (!canRenderStickerPreview(item.ref)) {
+          mediaWrap.innerHTML = `<span class="sticker-empty">${escHtml(item.emoji || '🎭')} нужен BOT_TOKEN</span>`;
+        } else {
+          mediaWrap.appendChild(buildStickerMediaEl(item.ref, () => {
+            mediaWrap.innerHTML = `<span class="sticker-empty">${escHtml(item.emoji || '🎭')} нет кэша</span>`;
+          }));
+        }
+
+        const lbl = document.createElement('span');
+        lbl.className = 'sticker-tile-lbl';
+        lbl.textContent = item.label || item.emoji || item.packTitle || 'Sticker';
+
+        tile.appendChild(mediaWrap);
+        tile.appendChild(lbl);
+        tile.onclick = () => {
+          const obj = getTargetObj(state.stickers.modalTarget);
+          if (!obj) {
+            setStickerDlgMsg(`Скопирован / выбран: ${item.ref}`, 'ok');
+            return;
+          }
+          obj.sticker = item.ref;
+          saveLocal();
+          if (state.stickers.autoNext) {
+            const nxt = findNextUnstickeredFail(state.stickers.modalTarget.id);
+            if (nxt) {
+              state.stickers.modalTarget = nxt;
+              state.uml.selection = { type: nxt.type, id: nxt.id };
+              renderUml();
+              window.renderStickerModalContents();
+              setStickerDlgMsg(`Стикер поставлен! Следующий: ${nxt.label}`, 'ok');
+              return;
+            }
+            setStatus('Стикеры проставлены всем фейлам в списке!', 'ok');
+          }
+          renderUml();
+          if (stickerDlg && typeof stickerDlg.close === 'function') stickerDlg.close('selected');
+        };
+        grid.appendChild(tile);
+      });
+    };
+
+    window.openStickerPickerImpl = async (targetMeta) => {
+      if (targetMeta) {
+        state.stickers.modalTarget = targetMeta;
+      } else {
+        const sel = state.uml.selection;
+        if (sel.type === 'ending' && state.project.endings[sel.id]) {
+          state.stickers.modalTarget = { type: 'ending', id: sel.id, label: state.project.endings[sel.id].ending_title || sel.id };
+        } else if (sel.type === 'scene' && state.project.scenes[sel.id] && state.project.scenes[sel.id].is_ending) {
+          state.stickers.modalTarget = { type: 'scene', id: sel.id, label: state.project.scenes[sel.id].ending_title || sel.id };
+        } else {
+          state.stickers.modalTarget = null;
+        }
+      }
+      if (!state.stickers.loaded) await fetchStickerCatalog(true);
+      setStickerDlgMsg(
+        state.stickers.botConfigured
+          ? 'Вставьте ссылку на любой стикерпак (t.me/addstickers/...) или выберите стикер ниже.'
+          : 'Добавьте BOT_TOKEN=... в .env рядом со studio.py для автоимпорта паков по ссылкам, либо положите .webp/.png/.webm в assets/stickers/.',
+        state.stickers.botConfigured ? 'muted' : 'warn'
+      );
+      window.renderStickerModalContents();
+      if (stickerDlg && typeof stickerDlg.showModal === 'function') stickerDlg.showModal();
+    };
+
+    if (stickerDlg && stickerDlg.addEventListener) {
+      stickerDlg.addEventListener('close', () => { stickerDlg.returnValue = ''; });
+      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+        let pressedOutside = false;
+        const outside = (ev) => {
+          const r = stickerDlg.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        stickerDlg.addEventListener('pointerdown', (ev) => { pressedOutside = outside(ev); });
+        stickerDlg.addEventListener('pointerup', (ev) => { if (pressedOutside && outside(ev)) stickerDlg.close(); });
+      }
+    }
+
+    const bindEl = (id) => document.getElementById(id);
+    if (bindEl('btnStickers')) bindEl('btnStickers').onclick = () => window.openStickerPickerImpl(null);
+    if (bindEl('btnStickerDlgClose')) bindEl('btnStickerDlgClose').onclick = () => stickerDlg && stickerDlg.close('cancel');
+    if (bindEl('btnRefreshStickers')) bindEl('btnRefreshStickers').onclick = async () => {
+      await fetchStickerCatalog(true);
+      window.renderStickerModalContents();
+      setStickerDlgMsg('Каталог стикеров обновлён.', 'ok');
+    };
+    if (bindEl('btnToggleManualIds')) bindEl('btnToggleManualIds').onclick = () => {
+      const box = bindEl('stickerManualBox');
+      if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+    };
+    if (bindEl('stickerPackFilter')) bindEl('stickerPackFilter').onchange = (e) => {
+      state.stickers.packFilter = e.target.value;
+      window.renderStickerModalContents();
+    };
+    if (bindEl('stickerSearchInp')) bindEl('stickerSearchInp').oninput = (e) => {
+      state.stickers.query = e.target.value;
+      window.renderStickerModalContents();
+    };
+    if (bindEl('stickerAutoNextChk')) bindEl('stickerAutoNextChk').onchange = (e) => {
+      state.stickers.autoNext = e.target.checked;
+    };
+    if (bindEl('btnImportStickerPack')) bindEl('btnImportStickerPack').onclick = async () => {
+      const inp = bindEl('stickerPackInp');
+      const raw = inp ? inp.value.trim() : '';
+      if (!raw) { setStickerDlgMsg('Вставьте ссылку вида https://t.me/addstickers/<имя_пака>', 'warn'); return; }
+      setStickerDlgMsg('Загружаю стикерпак из Telegram...', 'muted');
+      try {
+        const resp = await fetch('/api/stickers/import-pack', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pack: raw }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) { setStickerDlgMsg(data.error || 'Ошибка импорта пака', 'err'); return; }
+        await fetchStickerCatalog(true);
+        if (data.imported && data.imported[0]) state.stickers.packFilter = data.imported[0].id;
+        window.renderStickerModalContents();
+        if (inp) inp.value = '';
+        setStickerDlgMsg(`Импортировано паков: ${(data.imported || []).length}`, 'ok');
+      } catch (err) {
+        setStickerDlgMsg(`Ошибка сети: ${err}`, 'err');
+      }
+    };
+    if (bindEl('btnImportManualIds')) bindEl('btnImportManualIds').onclick = async () => {
+      const title = (bindEl('stickerManualTitle') && bindEl('stickerManualTitle').value) || 'Custom Stickers';
+      const raw = (bindEl('stickerManualRaw') && bindEl('stickerManualRaw').value) || '';
+      if (!raw.trim()) { setStickerDlgMsg('Вставьте хотя бы один file_id.', 'warn'); return; }
+      const resp = await fetch('/api/stickers/import-ids', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, raw }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) { setStickerDlgMsg(data.error || 'Ошибка импорта ID', 'err'); return; }
+      await fetchStickerCatalog(true);
+      window.renderStickerModalContents();
+      if (bindEl('stickerManualRaw')) bindEl('stickerManualRaw').value = '';
+      setStickerDlgMsg('Список file_id добавлен в каталог.', 'ok');
+    };
+
     // Command Palette (Ctrl+K / /)
     const cmdModal = document.getElementById('cmdModal');
     const cmdInput = document.getElementById('cmdInput');
@@ -2240,6 +2702,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
         { label: '+ New Chapter', tag: 'C', run: addChapterQuick },
         { label: 'Validate Quest Graph', tag: 'Check', run: validateCurrent },
         { label: 'Test in Engine Simulator', tag: 'Ctrl+Enter', run: () => startSimulator() },
+        { label: 'Open Sticker Picker & Packs', tag: 'Stickers', run: () => window.openStickerPickerImpl(null) },
         { label: 'Save to quests/', tag: 'Ctrl+S', run: saveQuestToDisk },
         { label: 'Export Interactive UML (.html)', tag: 'HTML', run: exportUmlHtml },
         { label: 'Export Engine JSON', tag: 'JSON', run: () => document.getElementById('btnExportJson').click() },
@@ -2300,6 +2763,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
         if (state.uml.linkMode) { state.uml.linkMode = false; state.uml.linkSourceId = null; updateLinkBtn(); }
         return;
       }
+      if (document.querySelector && document.querySelector('dialog[open]')) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openCmdPalette(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveQuestToDisk(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undoLast(); return; }
@@ -2327,11 +2791,16 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
     });
   }
 
+  function openStickerPicker(targetMeta) {
+    if (typeof window.openStickerPickerImpl === 'function') window.openStickerPickerImpl(targetMeta);
+  }
+
   if (typeof window !== 'undefined') {
     window.__QUEST_STUDIO_TEST__ = { importQuestJson, compileToEngineJson, exportUmlHtml, importUmlHtml, state };
   }
   loadLocal();
   bindEvents();
   refreshQuestsDropdown(true);
+  fetchStickerCatalog();
   renderUml();
 })();

@@ -191,6 +191,36 @@ process.stdout.write(JSON.stringify({
             self.assertTrue(out["compiled"]["scenes"]["epilogue"]["is_victory"])
             self.assertEqual(out["compiled"]["chapters"][1]["start_scene"], "scene_4_choice")
 
+    def test_stickers_catalog_preview_and_sim_sticker(self) -> None:
+        from urllib.error import HTTPError
+
+        st, cat = self._get("/api/stickers/catalog")
+        self.assertEqual(st, 200)
+        self.assertTrue(cat["ok"])
+        self.assertIsInstance(cat["packs"], list)
+
+        with _OPENER.open(f"http://127.0.0.1:{self.port}/api/sticker-preview?ref=assets/bot_avatar.png") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(len(resp.read()) > 1000)
+
+        with self.assertRaises(HTTPError) as err_ctx:
+            _OPENER.open(f"http://127.0.0.1:{self.port}/api/sticker-preview?ref=../README.md")
+        self.assertIn(err_ctx.exception.code, (400, 404))
+
+        mini = {
+            "name": "Sticker Sim",
+            "initial_state": {"scene": "s1"},
+            "scenes": {
+                "s1": {
+                    "text": [{"default": True, "value": "Pick"}],
+                    "options": [{"text": [{"default": True, "value": "Fail"}], "logic": [{"default": True, "ending": "Boom", "ending_id": "e1", "sticker": "assets/bot_avatar.png"}]}],
+                }
+            },
+        }
+        _, sim = self._post("/api/sim/start", {"data": mini})
+        _, step = self._post("/api/sim/choose", {"session_id": sim["session_id"], "scene_id": "s1", "option_index": 0})
+        self.assertEqual(step["sticker"], "assets/bot_avatar.png")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

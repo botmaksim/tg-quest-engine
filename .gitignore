@@ -13,3 +13,4 @@ data/
 quests/*.json
 !quests/*.json.example
 quest-bot/
+.sticker_cache/
