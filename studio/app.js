@@ -11,6 +11,7 @@
       search: '',
       linkMode: false,
       linkSourceId: null,
+      showInfluence: true,
       panX: 40,
       panY: 50,
       zoom: 1,
@@ -22,6 +23,7 @@
       selectedId: null,
       linkMode: false,
       linkSourceId: null,
+      showInfluence: true,
       panX: 40,
       panY: 50,
       zoom: 1,
@@ -587,11 +589,67 @@
     renderUmlEdges();
   }
 
+  function getFlagInfluenceEdges() {
+    const p = state.project;
+    const writers = {};
+    const readers = {};
+    const addMap = (map, varName, sid) => {
+      if (!varName || varName === 'scene') return;
+      (map[varName] = map[varName] || new Set()).add(sid);
+    };
+    const writeRe = /state\['([a-zA-Z0-9_]+)'\]\s*(?:\+=|-=|=)/g;
+    const readRe = /state\['([a-zA-Z0-9_]+)'\]|state\.get\('([a-zA-Z0-9_]+)'/g;
+
+    Object.entries(p.scenes).forEach(([sid, sc]) => {
+      (sc.text || []).forEach((t) => {
+        if (t.condition) {
+          for (const m of String(t.condition).matchAll(readRe)) addMap(readers, m[1] || m[2], sid);
+        }
+      });
+      (sc.options || []).forEach((opt) => {
+        (opt.actions || []).forEach((act) => {
+          for (const m of String(act).matchAll(writeRe)) addMap(writers, m[1], sid);
+        });
+        (opt.text || []).forEach((t) => {
+          if (t.condition) {
+            for (const m of String(t.condition).matchAll(readRe)) addMap(readers, m[1] || m[2], sid);
+          }
+        });
+        (opt.logic || []).forEach((r) => {
+          (r.actions || []).forEach((act) => {
+            for (const m of String(act).matchAll(writeRe)) addMap(writers, m[1], sid);
+          });
+          if (r.condition) {
+            for (const m of String(r.condition).matchAll(readRe)) addMap(readers, m[1] || m[2], sid);
+          }
+        });
+      });
+    });
+
+    const out = [];
+    const seen = new Set();
+    Object.entries(writers).forEach(([varName, wSet]) => {
+      const rSet = readers[varName];
+      if (!rSet) return;
+      wSet.forEach((from) => {
+        rSet.forEach((to) => {
+          if (from === to) return;
+          const k = `${from}->${to}:${varName}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            out.push({ from, to, varName });
+          }
+        });
+      });
+    });
+    return out;
+  }
+
   function renderUmlEdges() {
     const svg = document.getElementById('umlSvg');
     const p = state.project;
     const edges = getAllUmlEdges();
-    svg.innerHTML = `<defs><marker id="umlArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker></defs>`;
+    svg.innerHTML = `<defs><marker id="umlArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker><marker id="infArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/></marker></defs>`;
 
     const pillNodes = [];
     edges.forEach((e) => {
@@ -649,6 +707,36 @@
       g.addEventListener('click', selectThisEdge);
       pillNodes.push(g);
     });
+
+    // Green dashed Flag Influence edges (writer scene -> reader scene)
+    if (state.uml.showInfluence) {
+      const selNodeId = (state.uml.selection.type === 'scene' || state.uml.selection.type === 'ending') ? state.uml.selection.id : null;
+      getFlagInfluenceEdges().forEach((inf, idx) => {
+        const a = p.layout[inf.from], b = p.layout[inf.to];
+        if (!a || !b) return;
+        const isConn = selNodeId && (inf.from === selNodeId || inf.to === selNodeId);
+        const dimCls = selNodeId && !isConn ? 'dimmed' : '';
+        const x1 = a.x + 122, y1 = a.y + estimateNodeHeight(p, inf.from);
+        const x2 = b.x + 122, y2 = b.y + estimateNodeHeight(p, inf.to);
+        const arcY = Math.max(y1, y2) + 46 + (idx % 3) * 18;
+        const d = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('class', `uml-edge influence ${isConn ? 'connected' : ''} ${dimCls}`);
+        path.setAttribute('marker-end', 'url(#infArr)');
+        svg.appendChild(path);
+        if (isConn) {
+          const mx = (x1 + x2) / 2, my = arcY - 6;
+          const lbl = `flag: ${inf.varName}`;
+          const w = Math.max(54, lbl.length * 6.5 + 14);
+          const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+          g.setAttribute('class', 'edge-pill connected');
+          g.innerHTML = `<rect x="${mx - w / 2}" y="${my - 10}" width="${w}" height="20" style="stroke:#10b981;fill:#0f261e;"></rect><text x="${mx}" y="${my}" style="fill:#6ee7b7;">${escHtml(lbl)}</text>`;
+          pillNodes.push(g);
+        }
+      });
+    }
+
     pillNodes.forEach((g) => svg.appendChild(g));
   }
 
@@ -1861,6 +1949,12 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       state.uml.linkSourceId = null;
       updateLinkBtn();
     };
+    const toggleInfluence = () => {
+      state.uml.showInfluence = !state.uml.showInfluence;
+      document.getElementById('btnCanvasInfluence').classList.toggle('active-tool', state.uml.showInfluence);
+      renderUmlEdges();
+    };
+    document.getElementById('btnCanvasInfluence').onclick = toggleInfluence;
     document.getElementById('btnCanvasAutoLayout').onclick = () => {
       state.project.layout = {};
       autoLayoutProject(state.project);
@@ -2065,6 +2159,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       else if (k === 'e') { ev.preventDefault(); addEndingQuick(); }
       else if (k === 'c') { ev.preventDefault(); addChapterQuick(); }
       else if (k === 'l') { ev.preventDefault(); document.getElementById('btnCanvasLink').click(); }
+      else if (k === 'i') { ev.preventDefault(); toggleInfluence(); }
       else if (k === 'd') { ev.preventDefault(); duplicateSelected(); }
       else if (k === 'r') { ev.preventDefault(); renameSelectedScene(); }
       else if (k === 'b') { ev.preventDefault(); toggleNav(); }

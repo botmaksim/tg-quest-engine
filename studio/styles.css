@@ -100,7 +100,9 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .uml-edge.selected { stroke: #60a5fa !important; stroke-width: 3.2; filter: drop-shadow(0 0 6px rgba(59,130,246,0.6)); }
 .uml-edge.connected-out { stroke: #38bdf8 !important; stroke-width: 2.8; }
 .uml-edge.connected-in { stroke: #a78bfa !important; stroke-width: 2.8; }
-.uml-edge.dimmed { opacity: 0.28; }
+.uml-edge.influence { stroke: #10b981; stroke-width: 1.8; stroke-dasharray: 4 4; opacity: 0.55; }
+.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.6; opacity: 1; }
+.uml-edge.dimmed { opacity: 0.22; }
 .edge-pill {
   cursor: pointer; pointer-events: all;
 }
