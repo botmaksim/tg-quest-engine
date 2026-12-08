@@ -491,12 +491,13 @@ class QuestEngineTestSuite(unittest.TestCase):
             tg_mod.handle_callback(types.SimpleNamespace(id="cs4", message=msg, data="set_save|full"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
 
-            # Test 2-line ReplyKeyboard wrapping without "Варианты:" block
+            # Test balanced ReplyKeyboard wrapping without "Варианты:" block
             wrapped = tg_mod.wrap_reply_button("Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)")
             self.assertIn("\n", wrapped)
             lines = wrapped.split("\n")
-            self.assertEqual(len(lines), 2)
-            self.assertTrue(all(len(line) > 0 for line in lines))
+            self.assertGreaterEqual(len(lines), 2)
+            self.assertLessEqual(len(lines), 3)
+            self.assertTrue(all(0 < len(line) <= 28 for line in lines))
 
             # Test image sending (local file & URL)
             tg_mod._send_image(555, "assets/bot_avatar.png")
