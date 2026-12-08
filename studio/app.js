@@ -2,9 +2,11 @@
   'use strict';
 
   const STORAGE_KEY = 'tg_quest_studio_v2';
+  const STORAGE_DIRTY_KEY = 'tg_quest_studio_dirty_v2';
 
   const state = {
     mode: 'uml', // 'board' | 'uml'
+    dirty: false,
     project: createBlankProject(),
     uml: {
       selection: { type: 'meta' }, // 'meta' | 'scene' | 'ending' | 'edge' | 'chapter'
@@ -303,7 +305,8 @@
   const undoStack = [];
   let isUndoing = false;
 
-  function saveLocal() {
+  function saveLocal(markDirty = true) {
+    state.dirty = Boolean(markDirty);
     if (!isUndoing) {
       const snap = JSON.stringify(state.project);
       if (undoStack[undoStack.length - 1] !== snap) {
@@ -311,7 +314,10 @@
         if (undoStack.length > 25) undoStack.shift();
       }
     }
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project)); } catch (_e) {}
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
+      localStorage.setItem(STORAGE_DIRTY_KEY, state.dirty ? '1' : '0');
+    } catch (_e) {}
     updateStatusCounts();
   }
 
@@ -332,6 +338,7 @@
 
   function loadLocal() {
     try {
+      state.dirty = localStorage.getItem(STORAGE_DIRTY_KEY) === '1';
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -465,7 +472,7 @@
       item.className = `nav-item ${sel.type === 'scene' && sel.id === sid ? 'active' : ''}`;
       const badge = sc.is_ending ? `<span class="nav-pill ${sc.is_victory !== false ? 'win' : 'end'}">${sc.is_victory !== false ? 'Win' : 'End'}</span>` : `<span class="nav-pill">${(sc.options || []).length}</span>`;
       item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>${badge}`;
-      item.onclick = () => { state.uml.selection = { type: 'scene', id: sid }; renderUml(); };
+      item.onclick = () => focusUmlNode(sid);
       list.appendChild(item);
     });
 
@@ -479,9 +486,24 @@
       const item = document.createElement('div');
       item.className = `nav-item ${sel.type === 'ending' && sel.id === eid ? 'active' : ''}`;
       item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(e.ending_title || eid)}</span><span class="nav-pill ${e.isVictory ? 'win' : 'end'}">${e.isVictory ? 'Win' : 'End'}</span>`;
-      item.onclick = () => { state.uml.selection = { type: 'ending', id: eid }; renderUml(); };
+      item.onclick = () => focusUmlNode(eid);
       list.appendChild(item);
     });
+  }
+
+  function focusUmlNode(nodeId) {
+    const p = state.project;
+    if (!p.scenes[nodeId] && !p.endings[nodeId]) return;
+    state.uml.selection = p.scenes[nodeId] ? { type: 'scene', id: nodeId } : { type: 'ending', id: nodeId };
+    const pos = p.layout[nodeId];
+    const wrap = document.getElementById('umlCanvasWrap');
+    if (pos && wrap && wrap.getBoundingClientRect) {
+      const rect = wrap.getBoundingClientRect();
+      const z = state.uml.zoom || 1;
+      state.uml.panX = Math.round(rect.width / 2 - (pos.x + 122) * z);
+      state.uml.panY = Math.round(rect.height / 2 - (pos.y + 70) * z);
+    }
+    renderUml();
   }
 
   function renderUmlCanvas() {
@@ -526,13 +548,36 @@
     const nodesLayer = document.getElementById('umlNodesLayer');
     nodesLayer.innerHTML = '';
     const sel = state.uml.selection;
+    const selNodeId = (sel.type === 'scene' || sel.type === 'ending') ? sel.id : null;
+    const connOutIds = new Set();
+    const connInIds = new Set();
+    const connInfIds = new Set();
+    if (selNodeId) {
+      getAllUmlEdges().forEach((e) => {
+        if (e.from === selNodeId) connOutIds.add(e.to);
+        if (e.to === selNodeId) connInIds.add(e.from);
+      });
+      if (state.uml.showInfluence) {
+        getFlagInfluenceEdges().forEach((inf) => {
+          if (inf.from === selNodeId) connInfIds.add(inf.to);
+          if (inf.to === selNodeId) connInfIds.add(inf.from);
+        });
+      }
+    }
+    const connClassFor = (id) => {
+      if (!selNodeId || id === selNodeId) return '';
+      if (connOutIds.has(id)) return 'connected-out';
+      if (connInIds.has(id)) return 'connected-in';
+      if (connInfIds.has(id)) return 'connected-inf';
+      return 'dimmed';
+    };
 
     Object.entries(p.scenes).forEach(([sid, sc]) => {
       const pos = p.layout[sid] || { x: 80, y: 80 };
       const el = document.createElement('div');
       const nodeType = sc.is_ending ? (sc.is_victory !== false ? 'type-victory' : 'type-ending') : 'type-scene';
       const pill = sc.is_ending ? `<span class="nav-pill ${sc.is_victory !== false ? 'win' : 'end'}">${sc.is_victory !== false ? 'Victory' : 'Ending'}</span>` : `<span class="nav-pill">Scene</span>`;
-      el.className = `uml-node ${nodeType} ${sel.type === 'scene' && sel.id === sid ? 'selected' : ''}`;
+      el.className = `uml-node ${nodeType} ${sel.type === 'scene' && sel.id === sid ? 'selected' : ''} ${connClassFor(sid)}`;
       el.dataset.id = sid;
       el.style.left = `${pos.x}px`;
       el.style.top = `${pos.y}px`;
@@ -571,7 +616,7 @@
       const pos = p.layout[eid] || { x: 400, y: 80 };
       const kind = e.isVictory ? 'victory' : 'ending';
       const el = document.createElement('div');
-      el.className = `uml-node type-${kind} ${sel.type === 'ending' && sel.id === eid ? 'selected' : ''}`;
+      el.className = `uml-node type-${kind} ${sel.type === 'ending' && sel.id === eid ? 'selected' : ''} ${connClassFor(eid)}`;
       el.dataset.id = eid;
       el.style.left = `${pos.x}px`;
       el.style.top = `${pos.y}px`;
@@ -1028,16 +1073,38 @@
 
     const optsMini = document.getElementById('scOptsMini');
     (sc.options || []).forEach((opt, oi) => {
-      const row = document.createElement('div');
-      row.className = 'row';
+      const card = document.createElement('div');
+      card.className = 'conn-item out';
       const lbl = (opt.text && opt.text[0] && opt.text[0].value) || `Option ${oi + 1}`;
-      const tgt = (opt.logic && opt.logic[0] && (opt.logic[0].next || opt.logic[0].endingRef)) || '—';
-      row.innerHTML = `<button class="sm col" style="justify-content:space-between;" type="button"><span>${escHtml(lbl)}</span><span class="nav-pill">${escHtml(tgt)}</span></button>`;
-      row.querySelector('button').onclick = () => {
+      const hdr = document.createElement('div');
+      hdr.className = 'row';
+      hdr.style.justifyContent = 'space-between';
+      hdr.innerHTML = `<span class="conn-opt-title col">${oi + 1}. ${escHtml(lbl)}</span><button class="sm" type="button">Edit</button>`;
+      hdr.querySelector('button').onclick = () => {
         state.uml.selection = { type: 'edge', sceneId: sid, optIndex: oi, ruleIndex: 0 };
         renderUml();
       };
-      optsMini.appendChild(row);
+      card.appendChild(hdr);
+
+      (opt.logic || []).forEach((lb, ri) => {
+        const tgt = lb.endingRef || lb.next;
+        if (!tgt) return;
+        const endObj = p.endings[tgt];
+        const scObj = p.scenes[tgt];
+        const tgtLbl = (endObj && (endObj.ending_title || tgt)) || (scObj && scObj.ending_title) || tgt;
+        const badgeCls = endObj ? (endObj.isVictory ? 'win' : 'end') : (scObj && scObj.is_ending ? (scObj.is_victory !== false ? 'win' : 'end') : '');
+        const bRow = document.createElement('div');
+        bRow.className = 'conn-branch';
+        const condTxt = lb.condition || 'default';
+        bRow.innerHTML = `<span class="conn-cond" title="${escAttr(condTxt)}">→ ${escHtml(condTxt)}</span><span class="nav-pill ${badgeCls} conn-jump" title="Jump to ${escAttr(tgt)}">${escHtml(tgtLbl)}</span>`;
+        bRow.querySelector('.conn-cond').onclick = () => {
+          state.uml.selection = { type: 'edge', sceneId: sid, optIndex: oi, ruleIndex: ri };
+          renderUml();
+        };
+        bRow.querySelector('.conn-jump').onclick = () => focusUmlNode(tgt);
+        card.appendChild(bRow);
+      });
+      optsMini.appendChild(card);
     });
     document.getElementById('btnScAddOpt').onclick = () => {
       sc.options.push({ text: [{ default: true, value: 'New choice' }], actions: [], logic: [{ default: true, next: sid }] });
@@ -1045,6 +1112,71 @@
       saveLocal();
       renderUml();
     };
+
+    renderIncomingAndFlagConnections(ed, sid);
+  }
+
+  function renderIncomingAndFlagConnections(ed, nodeId) {
+    const p = state.project;
+    const incoming = [];
+    Object.entries(p.scenes || {}).forEach(([fromSid, fromSc]) => {
+      (fromSc.options || []).forEach((opt, oi) => {
+        const optLbl = (opt.text && opt.text[0] && opt.text[0].value) || `Option ${oi + 1}`;
+        (opt.logic || []).forEach((lb, ri) => {
+          const tgt = lb.endingRef || lb.next;
+          if (tgt === nodeId) {
+            incoming.push({ fromSid, oi, ri, optLbl, condition: lb.condition || 'default' });
+          }
+        });
+      });
+    });
+
+    const infEdges = state.uml.showInfluence ? getFlagInfluenceEdges().filter((inf) => inf.from === nodeId || inf.to === nodeId) : [];
+
+    const inCard = document.createElement('div');
+    inCard.className = 'card';
+    inCard.innerHTML = `<div class="card-hdr"><span>Incoming Links (${incoming.length})</span></div><div id="inLinksBox" style="display:flex;flex-direction:column;gap:6px;"></div>`;
+    const inBox = inCard.querySelector('#inLinksBox');
+    if (!incoming.length) {
+      inBox.innerHTML = `<div style="font-size:11.5px;color:var(--muted);">No incoming transitions yet.</div>`;
+    } else {
+      incoming.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'conn-item in';
+        row.innerHTML = `
+          <div class="row" style="justify-content:space-between;">
+            <span class="nav-pill conn-jump" title="Jump to ${escAttr(item.fromSid)}">${escHtml(item.fromSid)}</span>
+            <span class="conn-cond" title="${escAttr(item.condition)}">${escHtml(item.condition)}</span>
+            <button class="sm" type="button">Edit</button>
+          </div>
+          <div class="conn-opt-title">← «${escHtml(item.optLbl)}»</div>
+        `;
+        row.querySelector('.conn-jump').onclick = () => focusUmlNode(item.fromSid);
+        row.querySelector('button').onclick = () => {
+          state.uml.selection = { type: 'edge', sceneId: item.fromSid, optIndex: item.oi, ruleIndex: item.ri };
+          renderUml();
+        };
+        inBox.appendChild(row);
+      });
+    }
+    ed.appendChild(inCard);
+
+    if (infEdges.length) {
+      const fCard = document.createElement('div');
+      fCard.className = 'card';
+      fCard.innerHTML = `<div class="card-hdr"><span>Flag Influences (${infEdges.length})</span></div><div id="infLinksBox" style="display:flex;flex-direction:column;gap:5px;"></div>`;
+      const fBox = fCard.querySelector('#infLinksBox');
+      infEdges.slice(0, 24).forEach((inf) => {
+        const isWriter = inf.from === nodeId;
+        const other = isWriter ? inf.to : inf.from;
+        const row = document.createElement('div');
+        row.className = 'conn-item inf';
+        row.innerHTML = `<div class="row" style="justify-content:space-between;"><span class="conn-cond">${isWriter ? 'sets' : 'reads'} <b>${escHtml(inf.varName)}</b></span><span class="nav-pill win conn-jump">${isWriter ? '→' : '←'} ${escHtml(other)}</span></div>`;
+        row.querySelector('.conn-jump').onclick = () => focusUmlNode(other);
+        fBox.appendChild(row);
+      });
+      ed.appendChild(fCard);
+    }
   }
 
   function renderEndingInspector(ed, eid) {
@@ -1074,6 +1206,7 @@
     document.getElementById('endCountInp').onchange = (e) => { end.countable = e.target.checked; saveLocal(); };
     document.getElementById('endWinInp').onchange = (e) => { end.isVictory = e.target.checked; saveLocal(); renderUml(); };
     document.getElementById('btnEndDel').onclick = () => deleteSelectedUmlNode();
+    renderIncomingAndFlagConnections(ed, eid);
   }
 
   function renderMetaInspector(ed) {
@@ -1520,18 +1653,35 @@
   }
 
   // ---------- Server I/O, Validation & UML Import/Export ----------
-  async function refreshQuestsDropdown() {
+  async function refreshQuestsDropdown(autoSync = false) {
     const sel = document.getElementById('questSelect');
     try {
       const resp = await fetch('/api/quests');
       const data = await resp.json();
+      const list = data.quests || [];
       sel.innerHTML = '';
-      (data.quests || []).forEach((q) => {
+      list.forEach((q) => {
         const opt = document.createElement('option');
         opt.value = q.id;
         opt.textContent = q.is_example ? q.name : `${q.id} (${q.scenes_count || 0} scenes, ${q.endings_count || 0} end.)`;
         sel.appendChild(opt);
       });
+      const curId = state.project.questId;
+      const hasCur = list.some((q) => q.id === curId);
+      if (hasCur) sel.value = curId;
+
+      if (autoSync && list.length) {
+        const preferred = list.find((q) => !q.is_example) || list[0];
+        const targetId = hasCur ? curId : (preferred && preferred.id);
+        const srvInfo = list.find((q) => q.id === targetId);
+        const localCount = Object.keys(state.project.scenes || {}).length;
+        const localEndings = Object.keys(state.project.endings || {}).length + Object.values(state.project.scenes || {}).filter((s) => s.is_ending).length;
+        const diskDiffers = srvInfo && !srvInfo.is_example && ((srvInfo.scenes_count && srvInfo.scenes_count !== localCount) || (srvInfo.endings_count && srvInfo.endings_count !== localEndings));
+        if (targetId && (!state.dirty || curId === 'my_quest' || diskDiffers)) {
+          sel.value = targetId;
+          await loadQuestFromDisk(targetId);
+        }
+      }
     } catch (_e) { sel.innerHTML = '<option value="">Offline mode</option>'; }
   }
 
@@ -1542,9 +1692,14 @@
     if (!resp.ok) { setStatus(payload.error || 'Failed to load quest', 'err'); return; }
     state.project = importQuestJson(qid, payload.data);
     state.uml.selection = { type: 'meta' };
-    saveLocal();
+    state.uml.panX = 40;
+    state.uml.panY = 50;
+    state.uml.zoom = 1;
+    const sel = document.getElementById('questSelect');
+    if (sel) sel.value = qid;
+    saveLocal(false);
     if (state.mode === 'board') renderBoard(); else renderUml();
-    setStatus(`Loaded quest "${state.project.name}".`, 'ok');
+    setStatus(`Loaded quest "${state.project.name}" (${Object.keys(state.project.scenes).length} scenes, ${Object.keys(state.project.endings).length} inline fails).`, 'ok');
   }
 
   async function saveQuestToDisk() {
@@ -1556,7 +1711,8 @@
     });
     const payload = await resp.json();
     if (!resp.ok) { setStatus(payload.error || 'Save failed', 'err'); return; }
-    await refreshQuestsDropdown();
+    saveLocal(false);
+    await refreshQuestsDropdown(false);
     const d = payload.validation;
     setStatus(`Saved to ${payload.saved} (endings: ${d.endings_count}, errors: ${d.errors.length})`, d.ok ? 'ok' : 'warn');
   }
@@ -1825,6 +1981,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
     document.getElementById('tabBoard').onclick = () => switchMode('board');
     document.getElementById('tabUml').onclick = () => switchMode('uml');
     document.getElementById('btnLoadQuest').onclick = () => loadQuestFromDisk(document.getElementById('questSelect').value);
+    document.getElementById('questSelect').onchange = () => loadQuestFromDisk(document.getElementById('questSelect').value);
     document.getElementById('btnSaveDisk').onclick = saveQuestToDisk;
     document.getElementById('btnValidate').onclick = validateCurrent;
     document.getElementById('btnRunSim').onclick = () => startSimulator();
@@ -2174,6 +2331,6 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
   }
   loadLocal();
   bindEvents();
-  refreshQuestsDropdown();
+  refreshQuestsDropdown(true);
   renderUml();
 })();
