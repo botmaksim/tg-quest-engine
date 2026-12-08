@@ -42,56 +42,56 @@ def validate_quest_payload(data: dict[str, Any]) -> dict[str, Any]:
     warnings: list[str] = []
 
     if not isinstance(data, dict):
-        return {"ok": False, "errors": ["Корень JSON должен быть объектом."], "warnings": [], "endings_count": 0, "chapters_count": 0, "scenes_count": 0}
+        return {"ok": False, "errors": ["JSON root must be an object."], "warnings": [], "endings_count": 0, "chapters_count": 0, "scenes_count": 0}
 
     scenes = data.get("scenes")
     if not isinstance(scenes, dict) or not scenes:
-        errors.append("Поле 'scenes' должно быть непустым объектом.")
+        errors.append("Field 'scenes' must be a non-empty object.")
         scenes = {}
 
     chapters, scene_to_chapter = build_chapter_index(data)
     if not chapters:
-        warnings.append("Главы не заданы — движок создаст одну главу по умолчанию.")
+        warnings.append("No chapters defined — the engine will create a default chapter.")
     else:
         for ch in chapters:
             start_sc = ch.get("start_scene")
             if start_sc and start_sc not in scenes:
-                errors.append(f"Глава '{ch.get('id')}': start_scene '{start_sc}' не найден в scenes.")
+                errors.append(f"Chapter '{ch.get('id')}': start_scene '{start_sc}' not found in scenes.")
 
     for sid, sc in scenes.items():
         if not isinstance(sc, dict):
-            errors.append(f"Сцена '{sid}' должна быть объектом.")
+            errors.append(f"Scene '{sid}' must be an object.")
             continue
         if not sc.get("text"):
-            warnings.append(f"У сцены '{sid}' пустой текст.")
+            warnings.append(f"Scene '{sid}' has empty text.")
         for oi, opt in enumerate(sc.get("options") or []):
             for li, rule in enumerate(opt.get("logic") or []):
                 nxt = rule.get("next")
                 if nxt and nxt not in scenes:
-                    errors.append(f"Сцена '{sid}', вариант {oi + 1}, правило {li + 1}: целевая сцена '{nxt}' не существует.")
+                    errors.append(f"Scene '{sid}', option {oi + 1}, rule {li + 1}: target scene '{nxt}' does not exist.")
                 if not nxt and "ending" not in rule:
-                    errors.append(f"Сцена '{sid}', вариант {oi + 1}, правило {li + 1}: нет ни 'next', ни 'ending'.")
+                    errors.append(f"Scene '{sid}', option {oi + 1}, rule {li + 1}: missing both 'next' and 'ending'.")
                 if "condition" in rule:
                     cond = str(rule["condition"]).strip()
                     if cond:
                         try:
                             compile(cond, "<condition>", "eval")
                         except SyntaxError as exc:
-                            errors.append(f"Синтаксическая ошибка в condition ({sid}, вариант {oi + 1}): {exc.msg}")
+                            errors.append(f"Syntax error in condition ({sid}, option {oi + 1}): {exc.msg}")
             for ai, act in enumerate(opt.get("actions") or []):
                 try:
                     compile(str(act), "<action>", "exec")
                 except SyntaxError as exc:
-                    errors.append(f"Синтаксическая ошибка в action ({sid}, вариант {oi + 1}, #{ai + 1}): {exc.msg}")
+                    errors.append(f"Syntax error in action ({sid}, option {oi + 1}, #{ai + 1}): {exc.msg}")
             for li, rule in enumerate(opt.get("logic") or []):
                 for ai, act in enumerate(rule.get("actions") or []):
                     try:
                         compile(str(act), "<logic_action>", "exec")
                     except SyntaxError as exc:
-                        errors.append(f"Синтаксическая ошибка в logic.actions ({sid}, вариант {oi + 1}, #{ai + 1}): {exc.msg}")
+                        errors.append(f"Syntax error in logic.actions ({sid}, option {oi + 1}, #{ai + 1}): {exc.msg}")
 
         if sid not in scene_to_chapter and chapters:
-            warnings.append(f"Сцена '{sid}' не привязана ни к одной главе.")
+            warnings.append(f"Scene '{sid}' is not assigned to any chapter.")
 
     catalog = collect_quest_endings(data)
     return {
@@ -149,7 +149,7 @@ class SimSessionManager:
         with self._lock:
             entry = self._sessions.get(session_id)
         if not entry:
-            raise KeyError("Сессия симулятора не найдена. Начните тест заново.")
+            raise KeyError("Simulator session not found. Please restart the test.")
         engine: QuestEngine = entry["engine"]
         res = engine.choose_option(1, scene_id, option_index, "sim")
         payload = self._serialize_state(engine, res.scene_view)
@@ -170,7 +170,7 @@ class SimSessionManager:
         with self._lock:
             entry = self._sessions.get(session_id)
         if not entry:
-            raise KeyError("Сессия симулятора не найдена. Начните тест заново.")
+            raise KeyError("Simulator session not found. Please restart the test.")
         engine: QuestEngine = entry["engine"]
         if target == "fail":
             res = engine.rollback_to_fail(1, "sim")
@@ -251,7 +251,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     items.append({"id": p.stem, "name": p.stem, "error": str(exc)})
             example_path = QUESTS_DIR / "example_quest.json.example"
             if example_path.exists():
-                items.append({"id": "__example__", "name": "Пример квеста (шаблон)", "is_example": True})
+                items.append({"id": "__example__", "name": "Example Quest (template)", "is_example": True})
             self._send_json(HTTPStatus.OK, {"quests": items})
             return
 
@@ -262,10 +262,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             elif SAFE_ID_RE.match(qid):
                 target = QUESTS_DIR / f"{qid}.json"
             else:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Некорректный ID квеста."})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid quest ID."})
                 return
             if not target.exists():
-                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Файл {target.name} не найден."})
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"File {target.name} not found."})
                 return
             data = json.loads(target.read_text(encoding="utf-8"))
             self._send_json(HTTPStatus.OK, {"id": qid, "data": data})
@@ -292,7 +292,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json()
         except Exception as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Ошибка JSON: {exc}"})
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"JSON error: {exc}"})
             return
 
         if path == "/api/validate":
@@ -303,7 +303,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/quest/"):
             qid = unquote(path[len("/api/quest/") :])
             if not SAFE_ID_RE.match(qid):
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "ID квеста может содержать только латиницу, цифры, _ и -."})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Quest ID may contain only letters, digits, _ and -."})
                 return
             data = body.get("data", body)
             diag = validate_quest_payload(data)

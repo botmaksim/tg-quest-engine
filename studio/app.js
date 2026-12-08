@@ -31,18 +31,18 @@
   function createBlankProject() {
     return {
       questId: 'my_quest',
-      name: 'Новый квест',
-      initial_message: 'Добро пожаловать в квест.',
+      name: 'New Quest',
+      initial_message: 'Welcome to the quest.',
       initial_state: { courage: 0, has_key: false },
       chapters: [
-        { id: 'ch1', title: 'Глава 1: Начало', start_scene: 'start', scenes: ['start'] },
+        { id: 'ch1', title: 'Chapter 1: Beginning', start_scene: 'start', scenes: ['start'] },
       ],
       scenes: {
         start: {
-          text: [{ default: true, value: 'Вы просыпаетесь в неизвестной комнате. Дверь приоткрыта.' }],
+          text: [{ default: true, value: 'You wake up in an unfamiliar room. The door is slightly ajar.' }],
           options: [
             {
-              text: [{ default: true, value: 'Выйти в коридор' }],
+              text: [{ default: true, value: 'Step into the hallway' }],
               actions: ["state['courage'] += 1"],
               logic: [{ default: true, endingRef: 'end_fail_1' }],
             },
@@ -52,8 +52,8 @@
       endings: {
         end_fail_1: {
           ending_id: 'end_fail_1',
-          ending_title: 'ФИНАЛ 1: Слишком смелый шаг',
-          ending: 'ФИНАЛ 1: Слишком смелый шаг\n\nЗа дверью оказалась ловушка.',
+          ending_title: 'ENDING 1: Too Bold a Step',
+          ending: 'ENDING 1: Too Bold a Step\n\nThere was a trap behind the door.',
           sticker: '',
           countable: true,
           isVictory: false,
@@ -74,7 +74,7 @@
     const data = JSON.parse(JSON.stringify(raw || {}));
     const chapters = Array.isArray(data.chapters) ? data.chapters.map((c, idx) => ({
       id: c.id || `ch_${idx + 1}`,
-      title: c.title || `Глава ${idx + 1}`,
+      title: c.title || `Chapter ${idx + 1}`,
       start_scene: c.start_scene || (c.scenes && c.scenes[0]) || '',
       scenes: Array.isArray(c.scenes) ? [...c.scenes] : [],
     })) : [];
@@ -91,7 +91,7 @@
       const cloned = {
         text: Array.isArray(sc.text) ? sc.text : [{ default: true, value: String(sc.text || '') }],
         options: (sc.options || []).map((opt) => ({
-          text: Array.isArray(opt.text) ? opt.text : [{ default: true, value: String(opt.text || 'Далее') }],
+          text: Array.isArray(opt.text) ? opt.text : [{ default: true, value: String(opt.text || 'Continue') }],
           actions: Array.isArray(opt.actions) ? [...opt.actions] : [],
           logic: (opt.logic || []).map((rule) => {
             const r = { ...rule };
@@ -105,7 +105,7 @@
                   ending: String(r.ending || ''),
                   sticker: r.sticker || '',
                   countable: r.countable !== false,
-                  isVictory: /побед|финал.*успех|сдал|epilogue/i.test(eid + ' ' + title),
+                  isVictory: /victory|win|epilogue/i.test(eid + ' ' + title),
                   chapterId: sceneToChap[sid] || (chapters[0] && chapters[0].id) || '',
                 };
               }
@@ -125,7 +125,7 @@
 
     const proj = {
       questId: questId === '__example__' ? 'example_quest' : (questId || 'quest'),
-      name: data.name || questId || 'Квест',
+      name: data.name || questId || 'Quest',
       initial_message: data.initial_message || '',
       initial_state: data.initial_state && typeof data.initial_state === 'object' ? { ...data.initial_state } : {},
       chapters,
@@ -174,7 +174,7 @@
     });
 
     const out = {
-      name: proj.name || 'Квест',
+      name: proj.name || 'Quest',
       initial_message: proj.initial_message || '',
       initial_state: { ...(proj.initial_state || {}) },
       chapters: (proj.chapters || []).map((c) => ({
@@ -190,7 +190,7 @@
 
   function autoLayoutProject(proj) {
     const layout = proj.layout || {};
-    const chapters = proj.chapters.length ? proj.chapters : [{ id: '_all', title: 'Все сцены', scenes: Object.keys(proj.scenes) }];
+    const chapters = proj.chapters.length ? proj.chapters : [{ id: '_all', title: 'All Scenes', scenes: Object.keys(proj.scenes) }];
     let yCursor = 60;
 
     chapters.forEach((ch) => {
@@ -319,7 +319,7 @@
         if (!already) {
           const isEnd = Boolean(proj.endings[edge.to]);
           sc.options.push({
-            text: [{ default: true, value: edge.label || (isEnd ? 'Опасный выбор' : 'Перейти дальше') }],
+            text: [{ default: true, value: edge.label || (isEnd ? 'Risky choice' : 'Proceed') }],
             actions: [],
             logic: [isEnd ? { default: true, endingRef: edge.to } : { default: true, next: edge.to }],
           });
@@ -329,7 +329,7 @@
       proj.sketchEdges = [];
     }
     saveLocal();
-    setStatus(`Синхронизация в Logic Studio выполнена${addedOpts ? ` (+${addedOpts} переходов)` : ''}.`, 'ok');
+    setStatus(`Synced to Logic Studio${addedOpts ? ` (+${addedOpts} transitions)` : ''}.`, 'ok');
     switchMode('logic');
   }
 
@@ -337,7 +337,7 @@
     autoLayoutProject(state.project);
     saveLocal();
     renderArchitect();
-    setStatus('Граф Архитектора обновлён из Logic Studio.', 'ok');
+    setStatus('Architect graph refreshed from Logic Studio.', 'ok');
   }
 
   // ---------- Rendering: Mode Switch ----------
@@ -356,7 +356,7 @@
     const sc = Object.keys(p.scenes || {}).length;
     const en = Object.keys(p.endings || {}).length;
     const ch = (p.chapters || []).length;
-    document.getElementById('statusRight').textContent = `Сцен: ${sc} | Концовок: ${en} | Глав: ${ch}`;
+    document.getElementById('statusRight').textContent = `Scenes: ${sc} | Endings: ${en} | Chapters: ${ch}`;
   }
 
   function setStatus(msg, kind = '') {
@@ -371,7 +371,7 @@
     const edges = [];
     Object.entries(p.scenes).forEach(([sid, sc]) => {
       (sc.options || []).forEach((opt, oi) => {
-        const lbl = (opt.text && opt.text[0] && opt.text[0].value) || `Вариант ${oi + 1}`;
+        const lbl = (opt.text && opt.text[0] && opt.text[0].value) || `Option ${oi + 1}`;
         (opt.logic || []).forEach((rule) => {
           if (rule.next && p.scenes[rule.next]) {
             edges.push({ from: sid, to: rule.next, label: lbl.slice(0, 26), isEnding: false, sketch: false });
@@ -382,7 +382,7 @@
       });
     });
     (p.sketchEdges || []).forEach((se, idx) => {
-      edges.push({ from: se.from, to: se.to, label: se.label || 'Набросок', isEnding: Boolean(p.endings[se.to]), sketch: true, sketchIndex: idx });
+      edges.push({ from: se.from, to: se.to, label: se.label || 'Sketch', isEnding: Boolean(p.endings[se.to]), sketch: true, sketchIndex: idx });
     });
     return edges;
   }
@@ -432,23 +432,23 @@
       el.innerHTML = `
         <div class="arch-node-hdr">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(title)}</span>
-          <span class="nav-pill ${kind === 'ending' ? 'end' : kind === 'victory' ? 'win' : ''}">${kind === 'scene' ? 'Сцена' : kind === 'victory' ? 'Финал' : 'Фейл'}</span>
+          <span class="nav-pill ${kind === 'ending' ? 'end' : kind === 'victory' ? 'win' : ''}">${kind === 'scene' ? 'Scene' : kind === 'victory' ? 'Victory' : 'Fail'}</span>
         </div>
         <div class="arch-node-body">${escHtml(body)}</div>
         <div class="arch-node-foot"><span>${escHtml(footLeft)}</span><span>${escHtml(footRight)}</span></div>
-        ${kind === 'scene' ? '<div class="arch-port" title="Протянуть или кликнуть для связи"></div>' : ''}
+        ${kind === 'scene' ? '<div class="arch-port" title="Drag or click to link"></div>' : ''}
       `;
       el.addEventListener('mousedown', (ev) => onNodeMouseDown(ev, id));
       nodesLayer.appendChild(el);
     };
 
     Object.entries(p.scenes).forEach(([sid, sc]) => {
-      const txt = (sc.text && sc.text[0] && sc.text[0].value) || '(пустой текст)';
-      createNodeEl(sid, 'scene', sid, txt, `Выборов: ${(sc.options || []).length}`, p.sketchNotes[sid] ? 'Заметка' : '');
+      const txt = (sc.text && sc.text[0] && sc.text[0].value) || '(empty text)';
+      createNodeEl(sid, 'scene', sid, txt, `Options: ${(sc.options || []).length}`, p.sketchNotes[sid] ? 'Note' : '');
     });
 
     Object.entries(p.endings).forEach(([eid, e]) => {
-      createNodeEl(eid, e.isVictory ? 'victory' : 'ending', e.ending_title || eid, e.ending || '(текст концовки)', e.ending_id || eid, e.countable === false ? 'скрытая' : 'в зачёт');
+      createNodeEl(eid, e.isVictory ? 'victory' : 'ending', e.ending_title || eid, e.ending || '(ending text)', e.ending_id || eid, e.countable === false ? 'hidden' : 'counted');
     });
 
     renderArchEdges();
@@ -492,7 +492,7 @@
     if (ev.target.classList.contains('arch-port')) {
       state.arch.linkMode = true;
       state.arch.linkSourceId = id;
-      document.getElementById('btnArchLinkMode').textContent = `Связь от ${id}...`;
+      document.getElementById('btnArchLinkMode').textContent = `Linking from ${id}...`;
       return;
     }
 
@@ -500,18 +500,18 @@
       if (!state.arch.linkSourceId) {
         if (state.project.scenes[id]) {
           state.arch.linkSourceId = id;
-          document.getElementById('btnArchLinkMode').textContent = `Связь от ${id}...`;
+          document.getElementById('btnArchLinkMode').textContent = `Linking from ${id}...`;
         }
         return;
       }
       if (state.arch.linkSourceId !== id) {
-        state.project.sketchEdges.push({ from: state.arch.linkSourceId, to: id, label: 'Переход' });
+        state.project.sketchEdges.push({ from: state.arch.linkSourceId, to: id, label: 'Transition' });
         state.arch.linkSourceId = null;
         state.arch.linkMode = false;
-        document.getElementById('btnArchLinkMode').textContent = 'Режим связи: Выкл';
+        document.getElementById('btnArchLinkMode').textContent = 'Link Mode: Off';
         saveLocal();
         renderArchitect();
-        setStatus(`Добавлен набросок связи → ${id}. Нажмите «В Logic Studio →» для компиляции опции.`, 'ok');
+        setStatus(`Added sketch link → ${id}. Click "To Logic Studio →" to compile option.`, 'ok');
         return;
       }
     }
@@ -527,7 +527,7 @@
     const id = state.arch.selectedId;
     const p = state.project;
     if (!id) {
-      box.innerHTML = `<div style="color:var(--muted)">Кликните по блоку сцены или концовки на холсте, чтобы редактировать набросок или перетащить его.</div>`;
+      box.innerHTML = `<div style="color:var(--muted)">Click a scene or ending node on the canvas to edit its sketch or drag it.</div>`;
       return;
     }
     if (p.scenes[id]) {
@@ -535,16 +535,16 @@
       const txt = (sc.text && sc.text[0] && sc.text[0].value) || '';
       const chapOpts = p.chapters.map((c) => `<option value="${escAttr(c.id)}" ${c.scenes.includes(id) ? 'selected' : ''}>${escHtml(c.title)}</option>`).join('');
       box.innerHTML = `
-        <div class="card-hdr"><span>Сцена: ${escHtml(id)}</span><button id="btnArchOpenLogic" class="sm primary" type="button">Открыть в Logic</button></div>
-        <label class="field-lbl">Глава</label>
-        <select id="archSceneChapter"><option value="">(без главы)</option>${chapOpts}</select>
-        <label class="field-lbl">Текст (черновик)</label>
+        <div class="card-hdr"><span>Scene: ${escHtml(id)}</span><button id="btnArchOpenLogic" class="sm primary" type="button">Open in Logic</button></div>
+        <label class="field-lbl">Chapter</label>
+        <select id="archSceneChapter"><option value="">(no chapter)</option>${chapOpts}</select>
+        <label class="field-lbl">Text (draft)</label>
         <textarea id="archSceneText" rows="4">${escHtml(txt)}</textarea>
-        <label class="field-lbl">Заметка автора / флаги</label>
-        <input id="archSceneNote" type="text" value="${escAttr(p.sketchNotes[id] || '')}" placeholder="Например: нужен ключ, проверка смелости">
+        <label class="field-lbl">Author note / flags</label>
+        <input id="archSceneNote" type="text" value="${escAttr(p.sketchNotes[id] || '')}" placeholder="e.g. requires key, courage check">
         <div class="row" style="margin-top:4px;">
-          <button id="btnArchStartLink" class="sm col" type="button">Протянуть связь</button>
-          <button id="btnArchDelNode" class="sm danger" type="button">Удалить</button>
+          <button id="btnArchStartLink" class="sm col" type="button">Draw link</button>
+          <button id="btnArchDelNode" class="sm danger" type="button">Delete</button>
         </div>
       `;
       document.getElementById('btnArchOpenLogic').onclick = () => {
@@ -574,7 +574,7 @@
       document.getElementById('btnArchStartLink').onclick = () => {
         state.arch.linkMode = true;
         state.arch.linkSourceId = id;
-        document.getElementById('btnArchLinkMode').textContent = `Связь от ${id}...`;
+        document.getElementById('btnArchLinkMode').textContent = `Linking from ${id}...`;
       };
       document.getElementById('btnArchDelNode').onclick = () => {
         delete p.scenes[id];
@@ -589,13 +589,13 @@
     if (p.endings[id]) {
       const end = p.endings[id];
       box.innerHTML = `
-        <div class="card-hdr"><span>Концовка: ${escHtml(id)}</span><button id="btnArchOpenLogicEnd" class="sm primary" type="button">В Logic</button></div>
-        <label class="field-lbl">Заголовок концовки</label>
+        <div class="card-hdr"><span>Ending: ${escHtml(id)}</span><button id="btnArchOpenLogicEnd" class="sm primary" type="button">In Logic</button></div>
+        <label class="field-lbl">Ending title</label>
         <input id="archEndTitle" type="text" value="${escAttr(end.ending_title || '')}">
-        <label class="field-lbl">Текст концовки / фейла</label>
+        <label class="field-lbl">Ending / fail text</label>
         <textarea id="archEndText" rows="4">${escHtml(end.ending || '')}</textarea>
-        <label class="row" style="font-size:12px;"><input id="archEndVictory" type="checkbox" ${end.isVictory ? 'checked' : ''} style="width:auto;"> Победный финал (иначе фейл)</label>
-        <button id="btnArchDelEnd" class="sm danger" type="button">Удалить концовку</button>
+        <label class="row" style="font-size:12px;"><input id="archEndVictory" type="checkbox" ${end.isVictory ? 'checked' : ''} style="width:auto;"> Victory ending (otherwise fail)</label>
+        <button id="btnArchDelEnd" class="sm danger" type="button">Delete ending</button>
       `;
       document.getElementById('btnArchOpenLogicEnd').onclick = () => {
         state.logic.selectedType = 'ending';
@@ -622,7 +622,7 @@
       row.className = 'subcard';
       row.innerHTML = `
         <input type="text" value="${escAttr(ch.title)}" data-ch="${idx}" style="font-weight:600;">
-        <div style="font-size:11px;color:var(--muted)">Сцен: ${ch.scenes.length} | Старт: ${escHtml(ch.start_scene || ch.scenes[0] || '—')}</div>
+        <div style="font-size:11px;color:var(--muted)">Scenes: ${ch.scenes.length} | Start: ${escHtml(ch.start_scene || ch.scenes[0] || '—')}</div>
       `;
       row.querySelector('input').oninput = (e) => {
         ch.title = e.target.value;
@@ -647,7 +647,7 @@
 
     const secScenes = document.createElement('div');
     secScenes.className = 'nav-section-title';
-    secScenes.innerHTML = `<span>Сцены (${Object.keys(p.scenes).length})</span>`;
+    secScenes.innerHTML = `<span>Scenes (${Object.keys(p.scenes).length})</span>`;
     list.appendChild(secScenes);
 
     Object.entries(p.scenes).forEach(([sid, sc]) => {
@@ -661,7 +661,7 @@
 
     const secEnds = document.createElement('div');
     secEnds.className = 'nav-section-title';
-    secEnds.innerHTML = `<span>Концовки и фейлы (${Object.keys(p.endings).length})</span>`;
+    secEnds.innerHTML = `<span>Endings &amp; Fails (${Object.keys(p.endings).length})</span>`;
     list.appendChild(secEnds);
 
     Object.entries(p.endings).forEach(([eid, e]) => {
@@ -693,22 +693,22 @@
     const p = state.project;
     ed.innerHTML = `
       <div class="card">
-        <div class="card-hdr"><span>Основные параметры квеста</span></div>
+        <div class="card-hdr"><span>Quest Settings</span></div>
         <div class="row">
-          <div class="col"><label class="field-lbl">ID файла (quests/&lt;id&gt;.json)</label><input id="metaQuestId" type="text" value="${escAttr(p.questId)}"></div>
-          <div class="col"><label class="field-lbl">Название квеста</label><input id="metaName" type="text" value="${escAttr(p.name)}"></div>
+          <div class="col"><label class="field-lbl">File ID (quests/&lt;id&gt;.json)</label><input id="metaQuestId" type="text" value="${escAttr(p.questId)}"></div>
+          <div class="col"><label class="field-lbl">Quest Name</label><input id="metaName" type="text" value="${escAttr(p.name)}"></div>
         </div>
-        <label class="field-lbl">Приветственное сообщение (initial_message)</label>
+        <label class="field-lbl">Initial Message (initial_message)</label>
         <textarea id="metaInitMsg" rows="3">${escHtml(p.initial_message || '')}</textarea>
       </div>
 
       <div class="card">
-        <div class="card-hdr"><span>Переменные и флаги (initial_state)</span><button id="btnAddVar" class="sm primary" type="button">+ Переменная</button></div>
+        <div class="card-hdr"><span>Variables &amp; Flags (initial_state)</span><button id="btnAddVar" class="sm primary" type="button">+ Variable</button></div>
         <div id="varsList" style="display:flex;flex-direction:column;gap:8px;"></div>
       </div>
 
       <div class="card">
-        <div class="card-hdr"><span>Главы (chapters)</span><button id="btnAddChapMeta" class="sm primary" type="button">+ Глава</button></div>
+        <div class="card-hdr"><span>Chapters (chapters)</span><button id="btnAddChapMeta" class="sm primary" type="button">+ Chapter</button></div>
         <div id="chapsMetaList" style="display:flex;flex-direction:column;gap:8px;"></div>
       </div>
     `;
@@ -721,11 +721,11 @@
       const row = document.createElement('div');
       row.className = 'builder-row';
       row.innerHTML = `
-        <input type="text" value="${escAttr(k)}" placeholder="имя флага">
+        <input type="text" value="${escAttr(k)}" placeholder="flag name">
         <select style="width:110px;">
           <option value="bool" ${typeof v === 'boolean' ? 'selected' : ''}>Bool</option>
-          <option value="num" ${typeof v === 'number' ? 'selected' : ''}>Число</option>
-          <option value="str" ${typeof v === 'string' ? 'selected' : ''}>Текст</option>
+          <option value="num" ${typeof v === 'number' ? 'selected' : ''}>Number</option>
+          <option value="str" ${typeof v === 'string' ? 'selected' : ''}>String</option>
         </select>
         <input type="text" value="${escAttr(String(v))}">
         <button class="sm danger" type="button">&times;</button>
@@ -762,7 +762,7 @@
       row.innerHTML = `
         <div class="row">
           <input type="text" value="${escAttr(ch.id)}" style="width:120px;" placeholder="id">
-          <input type="text" value="${escAttr(ch.title)}" class="col" placeholder="Название главы">
+          <input type="text" value="${escAttr(ch.title)}" class="col" placeholder="Chapter title">
           <select style="width:180px;">${sceneOpts}</select>
           <button class="sm danger" type="button">&times;</button>
         </div>
@@ -777,7 +777,7 @@
     });
     document.getElementById('btnAddChapMeta').onclick = () => {
       const n = p.chapters.length + 1;
-      p.chapters.push({ id: `ch_${n}`, title: `Глава ${n}`, start_scene: Object.keys(p.scenes)[0] || '', scenes: [] });
+      p.chapters.push({ id: `ch_${n}`, title: `Chapter ${n}`, start_scene: Object.keys(p.scenes)[0] || '', scenes: [] });
       saveLocal();
       renderLogicEditor();
     };
@@ -788,19 +788,19 @@
     ed.innerHTML = `
       <div class="card">
         <div class="card-hdr">
-          <span>Редактор концовки / фейла: ${escHtml(eid)}</span>
-          <button id="btnDelEndLogic" class="sm danger" type="button">Удалить</button>
+          <span>Ending / Fail Editor: ${escHtml(eid)}</span>
+          <button id="btnDelEndLogic" class="sm danger" type="button">Delete</button>
         </div>
         <div class="row">
           <div class="col"><label class="field-lbl">ending_id</label><input id="endIdInp" type="text" value="${escAttr(end.ending_id || eid)}"></div>
-          <div class="col"><label class="field-lbl">ending_title (название в /endings)</label><input id="endTitleInp" type="text" value="${escAttr(end.ending_title || '')}"></div>
+          <div class="col"><label class="field-lbl">ending_title (shown in /endings)</label><input id="endTitleInp" type="text" value="${escAttr(end.ending_title || '')}"></div>
         </div>
-        <label class="field-lbl">Текст концовки</label>
+        <label class="field-lbl">Ending Text</label>
         <textarea id="endBodyInp" rows="6">${escHtml(end.ending || '')}</textarea>
         <div class="row">
-          <div class="col"><label class="field-lbl">Telegram Sticker file_id (необязательно)</label><input id="endStickerInp" type="text" value="${escAttr(end.sticker || '')}"></div>
-          <label class="row" style="margin-top:16px;"><input id="endCountableInp" type="checkbox" ${end.countable !== false ? 'checked' : ''} style="width:auto;"> Учитывать в /endings</label>
-          <label class="row" style="margin-top:16px;"><input id="endWinInp" type="checkbox" ${end.isVictory ? 'checked' : ''} style="width:auto;"> Победный финал</label>
+          <div class="col"><label class="field-lbl">Telegram Sticker file_id (optional)</label><input id="endStickerInp" type="text" value="${escAttr(end.sticker || '')}"></div>
+          <label class="row" style="margin-top:16px;"><input id="endCountableInp" type="checkbox" ${end.countable !== false ? 'checked' : ''} style="width:auto;"> Count in /endings</label>
+          <label class="row" style="margin-top:16px;"><input id="endWinInp" type="checkbox" ${end.isVictory ? 'checked' : ''} style="width:auto;"> Victory ending</label>
         </div>
       </div>
     `;
@@ -829,11 +829,11 @@
     wrap.style.background = '#141a22';
     wrap.innerHTML = `
       <div class="row" style="justify-content:space-between;">
-        <span style="font-size:11px;font-weight:700;color:var(--muted);">Условие</span>
+        <span style="font-size:11px;font-weight:700;color:var(--muted);">Condition</span>
         <div class="pill-toggle">
-          <button type="button" data-m="default" class="${mode === 'default' ? 'active' : ''}">Всегда</button>
-          <button type="button" data-m="nocode" class="${mode === 'nocode' ? 'active' : ''}">Конструктор</button>
-          <button type="button" data-m="chance" class="${mode === 'chance' ? 'active' : ''}">Рандом %</button>
+          <button type="button" data-m="default" class="${mode === 'default' ? 'active' : ''}">Default</button>
+          <button type="button" data-m="nocode" class="${mode === 'nocode' ? 'active' : ''}">Builder</button>
+          <button type="button" data-m="chance" class="${mode === 'chance' ? 'active' : ''}">Random %</button>
           <button type="button" data-m="python" class="${mode === 'python' ? 'active' : ''}">Python</button>
         </div>
       </div>
@@ -880,9 +880,9 @@
       const datalistId = `dl_${uniqueKey}`;
       body.innerHTML = `
         <div class="builder-row" style="grid-template-columns:1fr 80px 1fr;">
-          <input list="${datalistId}" type="text" value="${escAttr(v)}" placeholder="переменная">
+          <input list="${datalistId}" type="text" value="${escAttr(v)}" placeholder="variable">
           <select>${['==', '!=', '>=', '<=', '>', '<'].map((o) => `<option value="${o}" ${o === op ? 'selected' : ''}>${o}</option>`).join('')}</select>
-          <input type="text" value="${escAttr(val)}" placeholder="значение">
+          <input type="text" value="${escAttr(val)}" placeholder="value">
         </div>
         <datalist id="${datalistId}">${varNames.map((n) => `<option value="${escAttr(n)}">`).join('')}</datalist>
       `;
@@ -922,7 +922,7 @@
       if (isPy) {
         row.innerHTML = `
           <input class="mono col" type="text" value="${escAttr(act)}" placeholder="Python: state['x'] = 1">
-          <button class="sm" type="button" title="В конструктор">UI</button>
+          <button class="sm" type="button" title="Switch to builder">UI</button>
           <button class="sm danger" type="button">&times;</button>
         `;
         row.children[0].oninput = (e) => { actionsArr[idx] = e.target.value; saveLocal(); };
@@ -930,15 +930,15 @@
         row.children[2].onclick = () => { actionsArr.splice(idx, 1); saveLocal(); onRedraw(); };
       } else {
         row.innerHTML = `
-          <input type="text" value="${escAttr(parsed.varName)}" list="dl_vars_${uniquePrefix}" class="col" placeholder="флаг">
+          <input type="text" value="${escAttr(parsed.varName)}" list="dl_vars_${uniquePrefix}" class="col" placeholder="flag">
           <select style="width:95px;">
             <option value="=" ${parsed.op === '=' ? 'selected' : ''}>=</option>
             <option value="+=" ${parsed.op === '+=' ? 'selected' : ''}>+=</option>
             <option value="-=" ${parsed.op === '-=' ? 'selected' : ''}>-=</option>
-            <option value="toggle" ${parsed.op === 'toggle' ? 'selected' : ''}>Инверсия</option>
+            <option value="toggle" ${parsed.op === 'toggle' ? 'selected' : ''}>Toggle</option>
           </select>
-          <input type="text" value="${escAttr(parsed.val)}" class="col" ${parsed.op === 'toggle' ? 'disabled' : ''} placeholder="значение">
-          <button class="sm" type="button" title="Python код">Py</button>
+          <input type="text" value="${escAttr(parsed.val)}" class="col" ${parsed.op === 'toggle' ? 'disabled' : ''} placeholder="value">
+          <button class="sm" type="button" title="Python code">Py</button>
           <button class="sm danger" type="button">&times;</button>
         `;
         const [vInp, opSel, valInp, pyBtn, delBtn] = row.children;
@@ -971,19 +971,19 @@
     ed.innerHTML = `
       <div class="card">
         <div class="card-hdr">
-          <span>Сцена: ${escHtml(sid)}</span>
+          <span>Scene: ${escHtml(sid)}</span>
           <div class="row">
-            <select id="scChapSel" style="width:200px;"><option value="">(без главы)</option>${chapOpts}</select>
-            <button id="btnSimHere" class="sm primary" type="button">Тест с этой сцены</button>
-            <button id="btnDelScene" class="sm danger" type="button">Удалить</button>
+            <select id="scChapSel" style="width:200px;"><option value="">(no chapter)</option>${chapOpts}</select>
+            <button id="btnSimHere" class="sm primary" type="button">Test from this scene</button>
+            <button id="btnDelScene" class="sm danger" type="button">Delete</button>
           </div>
         </div>
-        <div class="card-hdr" style="font-size:12px;color:var(--muted);"><span>Варианты текста сцены (условные или по умолчанию)</span><button id="btnAddScText" class="sm" type="button">+ Условие текста</button></div>
+        <div class="card-hdr" style="font-size:12px;color:var(--muted);"><span>Scene text variants (conditional or default)</span><button id="btnAddScText" class="sm" type="button">+ Text condition</button></div>
         <div id="scTextsBox" style="display:flex;flex-direction:column;gap:8px;"></div>
       </div>
 
       <div class="card">
-        <div class="card-hdr"><span>Варианты выбора (options)</span><button id="btnAddOpt" class="sm primary" type="button">+ Вариант выбора</button></div>
+        <div class="card-hdr"><span>Choice options (options)</span><button id="btnAddOpt" class="sm primary" type="button">+ Choice option</button></div>
         <div id="scOptsBox" style="display:flex;flex-direction:column;gap:12px;"></div>
       </div>
     `;
@@ -1017,7 +1017,7 @@
       if (sc.text.length > 1) {
         const del = document.createElement('button');
         del.className = 'sm danger';
-        del.textContent = 'Удалить вариант текста';
+        del.textContent = 'Delete text variant';
         del.onclick = () => { sc.text.splice(ti, 1); saveLocal(); renderLogicEditor(); };
         card.appendChild(del);
       }
@@ -1039,9 +1039,9 @@
       const btnText = (opt.text && opt.text[0] && opt.text[0].value) || '';
       oCard.innerHTML = `
         <div class="row">
-          <strong style="width:80px;">Выбор #${oi + 1}</strong>
-          <input type="text" value="${escAttr(btnText)}" class="col" placeholder="Текст кнопки выбора">
-          <button class="sm danger" type="button">Удалить выбор</button>
+          <strong style="width:80px;">Option #${oi + 1}</strong>
+          <input type="text" value="${escAttr(btnText)}" class="col" placeholder="Choice button text">
+          <button class="sm danger" type="button">Delete option</button>
         </div>
       `;
       oCard.querySelector('input').oninput = (e) => {
@@ -1059,7 +1059,7 @@
       const actHdr = document.createElement('div');
       actHdr.className = 'row';
       actHdr.style.justifyContent = 'space-between';
-      actHdr.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--muted);">Действия с флагами (actions)</span><button class="sm" type="button">+ Действие</button>`;
+      actHdr.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--muted);">Flag actions (actions)</span><button class="sm" type="button">+ Action</button>`;
       actHdr.querySelector('button').onclick = () => {
         opt.actions = opt.actions || [];
         const v = Object.keys(p.initial_state)[0] || 'flag';
@@ -1074,7 +1074,7 @@
       const logHdr = document.createElement('div');
       logHdr.className = 'row';
       logHdr.style.justifyContent = 'space-between';
-      logHdr.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--muted);">Переходы и условия (logic)</span><button class="sm" type="button">+ Ветка перехода</button>`;
+      logHdr.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--muted);">Transitions &amp; conditions (logic)</span><button class="sm" type="button">+ Branch rule</button>`;
       logHdr.querySelector('button').onclick = () => {
         opt.logic = opt.logic || [];
         opt.logic.unshift({ condition: "state['flag'] == True", next: sceneIds[0] || sid });
@@ -1094,8 +1094,8 @@
         tgtRow.className = 'row';
         tgtRow.innerHTML = `
           <select style="width:130px;">
-            <option value="scene" ${!isEnd ? 'selected' : ''}>Сцена (next)</option>
-            <option value="ending" ${isEnd ? 'selected' : ''}>Концовка / Фейл</option>
+            <option value="scene" ${!isEnd ? 'selected' : ''}>Scene (next)</option>
+            <option value="ending" ${isEnd ? 'selected' : ''}>Ending / Fail</option>
           </select>
           <select class="col"></select>
           <button class="sm danger" type="button">&times;</button>
@@ -1129,7 +1129,7 @@
 
     document.getElementById('btnAddOpt').onclick = () => {
       sc.options.push({
-        text: [{ default: true, value: 'Новый выбор' }],
+        text: [{ default: true, value: 'New choice' }],
         actions: [],
         logic: [{ default: true, next: sceneIds[0] || sid }],
       });
@@ -1149,7 +1149,7 @@
         body: JSON.stringify({ data: compiled, start_scene: startScene }),
       });
       const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Ошибка запуска симулятора');
+      if (!resp.ok) throw new Error(data.error || 'Failed to start simulator');
       state.sim.sessionId = data.session_id;
       state.sim.lastPayload = data;
       renderSimDrawer(data);
@@ -1185,16 +1185,16 @@
     const v = data.view;
     let html = '';
     if (data.ending_text) {
-      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Финал')}</strong>\n\n${escHtml(data.ending_text)}</div>`;
+      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}</div>`;
     }
-    html += `<div style="font-size:11.5px;color:var(--muted)">Сцена: <b>${escHtml(v.scene_id)}</b> | Глава: ${escHtml(v.chapter_title)} | Концовки: ${v.unlocked_endings}/${v.total_endings}</div>`;
+    html += `<div style="font-size:11.5px;color:var(--muted)">Scene: <b>${escHtml(v.scene_id)}</b> | Chapter: ${escHtml(v.chapter_title)} | Endings: ${v.unlocked_endings}/${v.total_endings}</div>`;
     html += `<div class="sim-bubble">${escHtml(v.text)}</div>`;
     html += `<div class="sim-opts">`;
     (v.options || []).forEach((o) => {
       html += `<button class="sim-opt-btn" data-opt="${o.index}" type="button">${escHtml(o.label)}</button>`;
     });
     if (v.can_return_to_fail) {
-      html += `<button id="btnSimRbFail" class="sim-opt-btn" type="button">Вернуться к провалу</button>`;
+      html += `<button id="btnSimRbFail" class="sim-opt-btn" type="button">Return to fail spot</button>`;
     }
     html += `</div>`;
     html += `<div class="sim-state-box">state = ${escHtml(JSON.stringify(data.state || {}, null, 2))}</div>`;
@@ -1216,11 +1216,11 @@
       (data.quests || []).forEach((q) => {
         const opt = document.createElement('option');
         opt.value = q.id;
-        opt.textContent = q.is_example ? q.name : `${q.id} (${q.scenes_count || 0} сцен, ${q.endings_count || 0} конц.)`;
+        opt.textContent = q.is_example ? q.name : `${q.id} (${q.scenes_count || 0} scenes, ${q.endings_count || 0} end.)`;
         sel.appendChild(opt);
       });
     } catch (_e) {
-      sel.innerHTML = '<option value="">Офлайн режим</option>';
+      sel.innerHTML = '<option value="">Offline mode</option>';
     }
   }
 
@@ -1229,7 +1229,7 @@
     const resp = await fetch(`/api/quest/${encodeURIComponent(qid)}`);
     const payload = await resp.json();
     if (!resp.ok) {
-      setStatus(payload.error || 'Ошибка загрузки квеста', 'err');
+      setStatus(payload.error || 'Failed to load quest', 'err');
       return;
     }
     state.project = importQuestJson(qid, payload.data);
@@ -1238,7 +1238,7 @@
     saveLocal();
     if (state.mode === 'architect') renderArchitect();
     else renderLogic();
-    setStatus(`Загружен квест "${state.project.name}"`, 'ok');
+    setStatus(`Loaded quest "${state.project.name}"`, 'ok');
   }
 
   async function saveQuestToDisk() {
@@ -1251,12 +1251,12 @@
     });
     const payload = await resp.json();
     if (!resp.ok) {
-      setStatus(payload.error || 'Ошибка сохранения', 'err');
+      setStatus(payload.error || 'Save failed', 'err');
       return;
     }
     await refreshQuestsDropdown();
     const d = payload.validation;
-    setStatus(`Сохранено в ${payload.saved} (концовок: ${d.endings_count}, ошибок: ${d.errors.length})`, d.ok ? 'ok' : 'warn');
+    setStatus(`Saved to ${payload.saved} (endings: ${d.endings_count}, errors: ${d.errors.length})`, d.ok ? 'ok' : 'warn');
   }
 
   async function validateCurrent() {
@@ -1268,11 +1268,11 @@
     });
     const d = await resp.json();
     if (d.errors.length) {
-      setStatus(`Ошибки (${d.errors.length}): ${d.errors[0]}`, 'err');
+      setStatus(`Errors (${d.errors.length}): ${d.errors[0]}`, 'err');
     } else if (d.warnings.length) {
-      setStatus(`OK, но есть предупреждения (${d.warnings.length}): ${d.warnings[0]}`, 'warn');
+      setStatus(`OK with warnings (${d.warnings.length}): ${d.warnings[0]}`, 'warn');
     } else {
-      setStatus(`Проверка пройдена: ${d.scenes_count} сцен, ${d.endings_count} концовок, ${d.chapters_count} глав.`, 'ok');
+      setStatus(`Validation passed: ${d.scenes_count} scenes, ${d.endings_count} endings, ${d.chapters_count} chapters.`, 'ok');
     }
   }
 
@@ -1354,7 +1354,7 @@
 
     parts.push(`</svg>`);
     downloadTextFile(`${p.questId || 'quest'}_uml.svg`, parts.join('\n'), 'image/svg+xml;charset=utf-8');
-    setStatus('UML-диаграмма экспортирована в SVG.', 'ok');
+    setStatus('UML diagram exported to SVG.', 'ok');
   }
 
   function exportUmlMermaid() {
@@ -1391,7 +1391,7 @@
       lines.push(`  ${safeId(e.from)} ${arrow}|"${escMmd(e.label)}"| ${safeId(e.to)}`);
     });
     downloadTextFile(`${p.questId || 'quest'}.mmd`, lines.join('\n'), 'text/plain;charset=utf-8');
-    setStatus('UML-диаграмма экспортирована в Mermaid (.mmd).', 'ok');
+    setStatus('UML diagram exported to Mermaid (.mmd).', 'ok');
   }
 
   function exportUmlPlantUml() {
@@ -1428,7 +1428,7 @@
     });
     lines.push('@enduml');
     downloadTextFile(`${p.questId || 'quest'}.puml`, lines.join('\n'), 'text/plain;charset=utf-8');
-    setStatus('UML-диаграмма экспортирована в PlantUML (.puml).', 'ok');
+    setStatus('UML diagram exported to PlantUML (.puml).', 'ok');
   }
 
   function exportStudioProject() {
@@ -1438,21 +1438,21 @@
       project: state.project,
     };
     downloadTextFile(`${state.project.questId || 'quest'}.studio.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
-    setStatus('Проект студии (.studio.json с координатами UML и заметками) экспортирован.', 'ok');
+    setStatus('Studio project (.studio.json with UML layout and notes) exported.', 'ok');
   }
 
   function importUmlText(rawText, baseName) {
     const text = String(rawText || '');
     const proj = createBlankProject();
     proj.questId = baseName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'imported_uml';
-    proj.name = baseName || 'Импорт UML';
+    proj.name = baseName || 'Imported UML';
     proj.chapters = [];
     proj.scenes = {};
     proj.endings = {};
     proj.layout = {};
     proj.sketchEdges = [];
 
-    let curChap = { id: 'ch_1', title: 'Глава 1', start_scene: '', scenes: [] };
+    let curChap = { id: 'ch_1', title: 'Chapter 1', start_scene: '', scenes: [] };
     const ensureScene = (id, label = '') => {
       const clean = id.replace(/[^a-zA-Z0-9_-]/g, '_');
       if (!proj.scenes[clean] && !proj.endings[clean]) {
@@ -1481,7 +1481,7 @@
       if (line === 'end' || line === '}') {
         if (curChap.scenes.length) {
           proj.chapters.push(curChap);
-          curChap = { id: `ch_${proj.chapters.length + 1}`, title: `Глава ${proj.chapters.length + 1}`, start_scene: '', scenes: [] };
+          curChap = { id: `ch_${proj.chapters.length + 1}`, title: `Chapter ${proj.chapters.length + 1}`, start_scene: '', scenes: [] };
         }
         return;
       }
@@ -1509,7 +1509,7 @@
       if (mEdgeMmd) {
         const from = ensureScene(mEdgeMmd[1]);
         const to = ensureScene(mEdgeMmd[4]);
-        const lbl = mEdgeMmd[2] || mEdgeMmd[3] || 'Переход';
+        const lbl = mEdgeMmd[2] || mEdgeMmd[3] || 'Transition';
         proj.sketchEdges.push({ from, to, label: lbl });
         return;
       }
@@ -1519,15 +1519,15 @@
       if (mEdgePuml) {
         const from = ensureScene(mEdgePuml[1]);
         const to = ensureScene(mEdgePuml[2]);
-        const lbl = mEdgePuml[3] || 'Переход';
+        const lbl = mEdgePuml[3] || 'Transition';
         proj.sketchEdges.push({ from, to, label: lbl });
       }
     });
 
     if (curChap.scenes.length) proj.chapters.push(curChap);
     if (!Object.keys(proj.scenes).length) {
-      proj.scenes.start = { text: [{ default: true, value: 'Начальная сцена' }], options: [] };
-      proj.chapters = [{ id: 'ch_1', title: 'Глава 1', start_scene: 'start', scenes: ['start'] }];
+      proj.scenes.start = { text: [{ default: true, value: 'Initial scene' }], options: [] };
+      proj.chapters = [{ id: 'ch_1', title: 'Chapter 1', start_scene: 'start', scenes: ['start'] }];
     }
     autoLayoutProject(proj);
     return proj;
@@ -1550,7 +1550,7 @@
     document.getElementById('btnExportJson').onclick = () => {
       const compiled = compileToEngineJson(state.project);
       downloadTextFile(`${state.project.questId || 'quest'}.json`, JSON.stringify(compiled, null, 2), 'application/json;charset=utf-8');
-      setStatus('JSON квеста для движка экспортирован.', 'ok');
+      setStatus('Engine quest JSON exported.', 'ok');
     };
     document.getElementById('umlExportSelect').onchange = (e) => {
       const val = e.target.value;
@@ -1568,15 +1568,15 @@
       const base = file.name.replace(/\.(studio\.json|uml\.json|json|mmd|puml|txt)$/i, '');
       if (/\.(mmd|puml|txt)$/i.test(file.name) || text.trim().startsWith('@startuml') || text.trim().startsWith('flowchart') || text.trim().startsWith('graph ')) {
         state.project = importUmlText(text, base);
-        setStatus(`Импортирована UML-диаграмма из ${file.name}. Нажмите «В Logic Studio →» для компиляции переходов.`, 'ok');
+        setStatus(`Imported UML diagram from ${file.name}. Click "To Logic Studio →" to compile transitions.`, 'ok');
       } else {
         const raw = JSON.parse(text);
         if (raw && raw.studioFormat === 'tg-quest-studio' && raw.project) {
           state.project = raw.project;
-          setStatus(`Загружен проект студии "${state.project.name}" с UML-раскладкой.`, 'ok');
+          setStatus(`Loaded Studio project "${state.project.name}" with UML layout.`, 'ok');
         } else {
           state.project = importQuestJson(base, raw);
-          setStatus(`Импортирован JSON квеста "${state.project.name}".`, 'ok');
+          setStatus(`Imported quest JSON "${state.project.name}".`, 'ok');
         }
       }
       e.target.value = '';
@@ -1624,7 +1624,7 @@
       let i = 1;
       while (state.project.scenes[`scene_${i}`]) i++;
       const id = `scene_${i}`;
-      state.project.scenes[id] = { text: [{ default: true, value: 'Новая сцена' }], options: [] };
+      state.project.scenes[id] = { text: [{ default: true, value: 'New scene' }], options: [] };
       if (state.project.chapters[0]) state.project.chapters[0].scenes.push(id);
       state.project.layout[id] = { x: Math.round((240 - state.arch.panX) / state.arch.zoom), y: Math.round((160 - state.arch.panY) / state.arch.zoom) };
       state.arch.selectedId = id;
@@ -1637,8 +1637,8 @@
       const id = `end_${i}`;
       state.project.endings[id] = {
         ending_id: id,
-        ending_title: `ФИНАЛ ${i}`,
-        ending: `ФИНАЛ ${i}\n\nОписание концовки.`,
+        ending_title: `ENDING ${i}`,
+        ending: `ENDING ${i}\n\nEnding description.`,
         sticker: '',
         countable: true,
         isVictory: false,
@@ -1652,7 +1652,7 @@
     document.getElementById('btnArchLinkMode').onclick = () => {
       state.arch.linkMode = !state.arch.linkMode;
       state.arch.linkSourceId = null;
-      document.getElementById('btnArchLinkMode').textContent = state.arch.linkMode ? 'Режим связи: Выберите источник' : 'Режим связи: Выкл';
+      document.getElementById('btnArchLinkMode').textContent = state.arch.linkMode ? 'Link Mode: Select source' : 'Link Mode: Off';
     };
     document.getElementById('btnArchAutoLayout').onclick = () => {
       state.project.layout = {};
@@ -1668,7 +1668,7 @@
     };
     document.getElementById('btnArchAddChapter').onclick = () => {
       const n = state.project.chapters.length + 1;
-      state.project.chapters.push({ id: `ch_${n}`, title: `Глава ${n}`, start_scene: '', scenes: [] });
+      state.project.chapters.push({ id: `ch_${n}`, title: `Chapter ${n}`, start_scene: '', scenes: [] });
       saveLocal();
       renderArchitect();
     };
@@ -1680,7 +1680,7 @@
       let i = 1;
       while (state.project.scenes[`scene_${i}`]) i++;
       const id = `scene_${i}`;
-      state.project.scenes[id] = { text: [{ default: true, value: 'Новая сцена' }], options: [] };
+      state.project.scenes[id] = { text: [{ default: true, value: 'New scene' }], options: [] };
       if (state.project.chapters[0]) state.project.chapters[0].scenes.push(id);
       state.logic.selectedType = 'scene';
       state.logic.selectedId = id;
@@ -1693,8 +1693,8 @@
       const id = `end_${i}`;
       state.project.endings[id] = {
         ending_id: id,
-        ending_title: `ФИНАЛ ${i}`,
-        ending: `ФИНАЛ ${i}\n\nОписание концовки.`,
+        ending_title: `ENDING ${i}`,
+        ending: `ENDING ${i}\n\nEnding description.`,
         sticker: '',
         countable: true,
         isVictory: false,

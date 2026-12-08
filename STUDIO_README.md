@@ -1,111 +1,111 @@
-# Quest Studio (ветка `studio`)
+# Quest Studio (`studio` branch)
 
-**Quest Studio** — визуальная среда разработки квестов для `tg-quest-engine`, объединяющая два тесно связанных инструмента и встроенный симулятор движка:
+**Quest Studio** is a visual authoring environment for `tg-quest-engine` that combines two tightly integrated tools and a live engine simulator:
 
-1. **Архитектор (UML / Наброски)** — визуальный графовый редактор для проектирования структуры квеста: глав, сцен, концовок/фейлов и связей между ними.
-2. **Logic Studio (JSON-компилятор)** — детальный редактор логики с no-code конструкторами, режимом Python-кода, валидатором графа и экспортом в готовый формат `quests/*.json`.
+1. **Architect (UML / Sketcher)** — a visual node-and-edge canvas for designing quest structure: chapters, scenes, endings/fails, and transitions.
+2. **Logic Studio (JSON Compiler)** — a detailed logic editor with no-code builders, raw Python expression support, graph validation, and direct export to `quests/*.json`.
 
 ---
 
-## 1. Быстрый старт
+## 1. Quick Start
 
-1. Переключитесь на ветку `studio` и запустите локальный сервер студии (дополнительные зависимости не требуются, используется только стандартная библиотека Python и `quest_engine.py`):
+1. Switch to the `studio` branch and start the local Studio server (uses Python standard library + `quest_engine.py`, no extra packages required):
    ```bash
    git checkout studio
    python3 studio.py --host 127.0.0.1 --port 8765
    ```
-2. Откройте в браузере: `http://127.0.0.1:8765/`
+2. Open in your browser: `http://127.0.0.1:8765/`
 
-> **Офлайн-работа:** оба редактора сохраняют текущий черновик в `localStorage` браузера автоматически и умеют импортировать/экспортировать файлы локально даже без сервера. Но для прямой работы с папкой `quests/`, валидации на движке и **Симулятора движка** нужен запущенный `studio.py`.
-
----
-
-## 2. Как открывать, создавать и сохранять квесты
-
-### Открыть существующий квест или шаблон
-1. В верхней панели выберите квест из выпадающего списка (отображаются все `*.json` из `quests/`, а также шаблон `Пример квеста (шаблон)` из `quests/example_quest.json.example`).
-2. Нажмите **«Открыть»** — квест сразу загрузится в оба инструмента (и в UML-граф Архитектора, и в Logic Studio).
-
-### Создать новый квест
-1. Перейдите во вкладку **«2. Logic Studio (JSON-компилятор)»** → нажмите **«Настройки квеста и переменные»**.
-2. Задайте:
-   - **ID файла** (`quests/<id>.json`, латиница, цифры, `_`, `-`) — под этим именем файл сохранится на диск.
-   - **Название квеста** и приветственное сообщение (`initial_message`).
-   - Стартовые переменные и флаги в `initial_state` (кнопка **«+ Переменная»**, типы `Bool`, `Число`, `Текст`).
-   - Главы (`chapters`) и стартовую сцену каждой главы (`start_scene`).
-
-### Сохранить и проверить квест
-* **«Проверить»** — запускает реальный валидатор движка (`validate_quest_payload`): проверяет синтаксис всех Python-условий и действий, существование целевых сцен `next`, привязку сцен к главам и точный подсчёт достижимых концовок.
-* **«Сохранить в quests/»** — компилирует проект в чистый JSON движка и записывает его в `quests/<id>.json`. После этого квест можно сразу запускать в Telegram-боте или консольном раннере.
+> **Offline mode:** Both tools auto-save your working project to browser `localStorage` and support local file import/export even without the server. Running `studio.py` is required for reading/saving `quests/*.json`, engine-level validation, and the **Live Engine Simulator**.
 
 ---
 
-## 3. Инструмент 1: Архитектор (UML / Наброски)
+## 2. Opening, Creating, and Managing Quests
 
-Предназначен для быстрого проектирования сюжета «сверху вниз», когда ещё не прописаны все условия в JSON.
+### Open an existing quest or template
+1. Select a quest from the top dropdown (lists all `*.json` files in `quests/` with scene/ending counts, plus `Example Quest (template)` from `quests/example_quest.json.example`).
+2. Click **Open** to load the quest into both **Architect** and **Logic Studio**.
 
-* **Навигация по холсту:** зажмите левую кнопку мыши на пустом фоне для панорамирования, крутите колесо мыши для масштабирования. Кнопка **«Центр»** возвращает камеру в начало, **«Авто-раскладка»** аккуратно расставляет узлы по главам.
-* **Создание блоков:**
-  * **«+ Сцена»** — добавляет голубую карточку сцены.
-  * **«+ Концовка / Фейл»** — добавляет красную (фейл) или зелёную (победный финал) карточку концовки.
-  * **«+ Глава»** (в левой панели) — добавляет новую главу-рамку.
-* **Рисование связей:** нажмите **«Режим связи»** (или кликните по синей точке-порту справа на карточке сцены), затем кликните по целевой сцене или концовке. Нарисованный черновой переход сохраняется как набросок (`sketchEdge`); клик по пунктирной/черновой стрелке удаляет её.
-* **Быстрые заметки:** в инспекторе слева можно сразу набросать черновой текст сцены, привязать её к главе и оставить авторскую заметку по флагам.
+### Create a new quest
+1. Open **2. Logic Studio (JSON Compiler)** → click **Quest Settings & Variables**.
+2. Configure:
+   - **File ID** (`quests/<id>.json`, alphanumeric + `_` / `-`) — target filename when saving to disk.
+   - **Quest Name** and **Initial Message** (`initial_message`).
+   - **Variables & Flags** (`initial_state`) via **+ Variable** (`Bool`, `Number`, `String`).
+   - **Chapters** (`chapters`) and each chapter's `start_scene`.
 
-### Синхронизация между инструментами
-* **«В Logic Studio →»** (кнопка в левом инспекторе Архитектора) — переносит все новые сцены, концовки и нарисованные черновые связи в **Logic Studio**, автоматически создавая варианты выбора (`options`) и переходы (`logic`), не затирая уже настроенные сложные правила.
-* **«← Обновить из Logic Studio»** — подтягивает в UML-граф все изменения, сделанные в Logic Studio (новые сцены, концовки, переходы и главы).
-* Из инспектора любого узла можно нажать **«Открыть в Logic»** для мгновенного перехода к детальной настройке именно этой сцены или концовки.
-
----
-
-## 4. Инструмент 2: Logic Studio (JSON-компилятор)
-
-Предназначен для точной настройки логики, текстов, флагов и компиляции в формат `tg-quest-engine`.
-
-### Левая панель навигации
-* Отдельные списки **Сцен** (с количеством вариантов выбора) и **Концовок / Фейлов** (с бейджами `End` / `Win`), плюс поиск по ID, тексту или заголовку.
-
-### Редактор сцены
-* **Варианты текста сцены:** можно добавить несколько условных вариантов текста (показывается первый, чьё условие истинно) и вариант по умолчанию (**Всегда**).
-* **Варианты выбора (`options`):**
-  * **Действия с флагами (`actions`):**
-    * **No-code конструктор:** выберите переменную (с автодополнением из `initial_state`), операцию (`=`, `+=`, `-=`, `Инверсия` для bool) и значение.
-    * **Режим Python (`Py`):** нажмите кнопку **«Py»**, чтобы написать произвольную Python-строку (например, `state['score'] = max(0, state['score'] - 2)`), и **«UI»**, чтобы вернуться в конструктор.
-  * **Переходы и условия (`logic`):**
-    * **Всегда (`default`):** безусловный переход.
-    * **Конструктор:** сравнение переменной (`==`, `!=`, `>=`, `<=`, `>`, `<`) со значением без написания кода.
-    * **Рандом %:** визуальный ползунок вероятности от `1%` до `99%` (компилируется в `random.random() < p`).
-    * **Python:** произвольное логическое выражение на Python.
-    * **Цель перехода:** выбор между **Сцена (`next`)** и **Концовка / Фейл** (выбор из списка созданных концовок).
-
-### Редактор концовки / фейла
-* Настраиваются `ending_id`, `ending_title` (заголовок в `/endings`), полный текст концовки, `sticker` (`file_id` Telegram-стикера), флаг **«Учитывать в /endings»** (`countable`) и **«Победный финал»**.
+### Validate & Save
+* **Validate** — runs the engine validator (`validate_quest_payload`): checks Python syntax of all conditions/actions, verifies all `next` scene targets exist, checks chapter assignments, and counts reachable endings.
+* **Save to quests/** — compiles the project to clean `tg-quest-engine` JSON and writes `quests/<id>.json`.
 
 ---
 
-## 5. Встроенный симулятор движка
+## 3. Tool 1: Architect (UML / Sketcher)
 
-* Нажмите **«Тест в движке»** в верхней панели (чтобы начать с начала квеста) или **«Тест с этой сцены»** внутри редактора конкретной сцены.
-* Справа откроется панель **«Симулятор движка»**, работающая через реальный `QuestEngine`:
-  * Показывает текущую сцену, главу, счётчик открытых концовок и все кнопки выбора.
-  * В реальном времени отображает весь словарь `state` (флаги и счётчики).
-  * При попадании на фейл позволяет нажать **«Вернуться к провалу»**, чтобы проверить механику отката.
+Designed for fast, high-level story sketching before writing detailed JSON logic.
+
+* **Canvas navigation:** drag the empty background to pan, scroll to zoom. Use **Center** to reset the view and **Auto-Layout** to organize nodes by chapter.
+* **Creating blocks:**
+  * **+ Scene** — adds a blue scene node.
+  * **+ Ending / Fail** — adds a red (fail) or green (victory) ending node.
+  * **+ Chapter** (left sidebar) — adds a new chapter group box.
+* **Drawing edges:** click **Link Mode** (or click the blue port dot on the right edge of a scene card), then click the target scene or ending. Draft links are drawn as sketch edges; click a sketch edge to remove it.
+* **Author notes:** use the left inspector to write draft scene text, assign a chapter, and attach notes about flags or conditions.
+
+### Bidirectional Sync
+* **To Logic Studio →** (in the Architect inspector) — converts new scenes, endings, and sketch edges into **Logic Studio** `options` and `logic` rules without overwriting existing detailed logic.
+* **← Sync from Logic Studio** — refreshes the UML canvas with any scenes, endings, chapters, or transitions edited in Logic Studio.
+* Click **Open in Logic** in any node's inspector to jump straight to that node in Tool 2.
 
 ---
 
-## 6. Импорт и экспорт (JSON и UML-диаграммы)
+## 4. Tool 2: Logic Studio (JSON Compiler)
 
-### Экспорт
-* **«Экспорт JSON»** — скачивает готовый скомпилированный `<questId>.json` для запуска в `tg-quest-engine` (служебные координаты UML при этом не попадают в файл движка).
-* Выпадающий список **«Экспорт UML...»**:
-  * **UML Диаграмма (.svg)** — векторная диаграмма всего графа (рамки глав, карточки сцен и концовок, стрелки переходов) для просмотра в браузере, презентаций и документации.
-  * **Mermaid UML (.mmd)** — текстовая UML/flowchart-диаграмма с `subgraph` глав и стрелками переходов (можно вставлять в GitHub Markdown, Notion и др.).
-  * **PlantUML (.puml)** — диаграмма состояний `@startuml ... @enduml` с `package` глав и цветными концовками.
-  * **Проект студии (.studio.json)** — полный снимок проекта студии, сохраняющий координаты всех блоков на UML-холсте, авторские заметки и черновые связи.
+Designed for exact quest logic, conditional text, flag mutations, and compiling to `tg-quest-engine` JSON.
 
-### Импорт
-Нажмите **«Импорт JSON / UML»** и выберите файл — формат определяется автоматически:
-* `*.json` — импортирует готовый квест движка `tg-quest-engine` в оба редактора с авто-раскладкой.
-* `*.studio.json` — восстанавливает сохранённый проект студии вместе с точной UML-раскладкой и заметками.
-* `*.mmd` (Mermaid) или `*.puml` (PlantUML) — разбирает главы (`subgraph` / `package`), узлы сцен/концовок и переходы на холст **Архитектора**, после чего их можно сразу доработать и передать кнопкой **«В Logic Studio →»**.
+### Left Navigator
+* Separate lists for **Scenes** (showing option count) and **Endings & Fails** (`End` / `Win` badges), plus instant search by ID, text, or title.
+
+### Scene Editor
+* **Scene Text Variants:** add conditional text blocks (the first matching condition is displayed) plus a **Default** fallback.
+* **Options (`options`):**
+  * **Flag Actions (`actions`):**
+    * **No-code builder:** choose a variable (autocompleted from `initial_state`), operator (`=`, `+=`, `-=`, `Toggle`), and value.
+    * **Python mode (`Py`):** click **Py** to write any custom Python statement (e.g. `state['score'] = max(0, state['score'] - 2)`), or **UI** to switch back.
+  * **Transitions & Conditions (`logic`):**
+    * **Default:** unconditional fallback branch.
+    * **Builder:** no-code comparison (`==`, `!=`, `>=`, `<=`, `>`, `<`) against a variable.
+    * **Random %:** probability slider from `1%` to `99%` (compiles to `random.random() < p`).
+    * **Python:** arbitrary Python boolean expression.
+    * **Target:** choose **Scene (`next`)** or **Ending / Fail** (select from defined ending blocks).
+
+### Ending / Fail Editor
+* Configure `ending_id`, `ending_title` (shown in `/endings`), full ending text, optional Telegram `sticker` `file_id`, **Count in /endings** (`countable`), and **Victory ending**.
+
+---
+
+## 5. Live Engine Simulator
+
+* Click **Test in Engine** in the top bar (or **Test from this scene** inside any scene editor).
+* The right-hand **Engine Simulator** drawer runs a live `QuestEngine` session:
+  * Displays current scene, chapter, unlocked ending counter, and choice buttons.
+  * Shows the live `state` dictionary in real time.
+  * Supports **Return to fail spot** when hitting a fail ending.
+
+---
+
+## 6. Import & Export (JSON & UML Diagrams)
+
+### Export
+* **Export JSON** — downloads the compiled `<questId>.json` ready for `tg-quest-engine` (UML layout coordinates and sketch notes are stripped cleanly).
+* **Export UML...** dropdown:
+  * **UML Diagram (.svg)** — vector SVG diagram of chapters, scene/ending cards, and edges (`<id>_uml.svg`).
+  * **Mermaid UML (.mmd)** — `flowchart LR` with chapter `subgraph` blocks and labeled transitions.
+  * **PlantUML (.puml)** — `@startuml ... @enduml` state diagram with chapter `package` blocks.
+  * **Studio Project (.studio.json)** — full Studio snapshot preserving UML coordinates, author notes, and sketch edges.
+
+### Import
+Click **Import JSON / UML** and select a file — the format is detected automatically:
+* `*.json` — imports a `tg-quest-engine` quest JSON into both tools with auto-layout.
+* `*.studio.json` — restores a full Studio project with exact UML layout and notes.
+* `*.mmd` (Mermaid) or `*.puml` (PlantUML) — parses chapters (`subgraph` / `package`), nodes, and transitions onto the **Architect** canvas, ready to refine and sync via **To Logic Studio →**.

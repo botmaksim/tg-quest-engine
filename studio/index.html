@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quest Studio — Архитектор и Logic Studio</title>
+  <title>Quest Studio — Architect &amp; Logic Studio</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -19,32 +19,32 @@
     <div class="mode-tabs" role="tablist">
       <button id="tabArchitect" class="mode-tab active" type="button">
         <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 10.5 15m5-7.5L13.5 15"/></svg>
-        1. Архитектор (UML / Наброски)
+        1. Architect (UML / Sketch)
       </button>
       <button id="tabLogic" class="mode-tab" type="button">
         <svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/><path d="m16 15 2 2 4-4"/></svg>
-        2. Logic Studio (JSON-компилятор)
+        2. Logic Studio (JSON Compiler)
       </button>
     </div>
 
     <div class="topbar-actions">
-      <select id="questSelect" style="width: 195px;" title="Загрузить квест из quests/">
-        <option value="">Загрузка...</option>
+      <select id="questSelect" style="width: 195px;" title="Load quest from quests/">
+        <option value="">Loading...</option>
       </select>
-      <button id="btnLoadQuest" type="button" title="Открыть выбранный квест">Открыть</button>
-      <button id="btnSaveDisk" class="success" type="button" title="Сохранить в quests/*.json">Сохранить в quests/</button>
+      <button id="btnLoadQuest" type="button" title="Open selected quest">Open</button>
+      <button id="btnSaveDisk" class="success" type="button" title="Save to quests/*.json">Save to quests/</button>
       <div class="v-sep"></div>
-      <button id="btnValidate" type="button">Проверить</button>
-      <button id="btnRunSim" class="primary" type="button">Тест в движке</button>
+      <button id="btnValidate" type="button">Validate</button>
+      <button id="btnRunSim" class="primary" type="button">Test in Engine</button>
       <div class="v-sep"></div>
-      <button id="btnImportJson" type="button" title="Импорт JSON квеста, проекта .studio.json или UML (.mmd, .puml)">Импорт JSON / UML</button>
-      <button id="btnExportJson" type="button" title="Экспорт скомпилированного JSON для tg-quest-engine">Экспорт JSON</button>
-      <select id="umlExportSelect" style="width: 155px;" title="Экспортировать UML-диаграмму или проект студии">
-        <option value="">Экспорт UML...</option>
-        <option value="svg">UML Диаграмма (.svg)</option>
+      <button id="btnImportJson" type="button" title="Import quest JSON, .studio.json project, or UML (.mmd, .puml)">Import JSON / UML</button>
+      <button id="btnExportJson" type="button" title="Export compiled JSON for tg-quest-engine">Export JSON</button>
+      <select id="umlExportSelect" style="width: 155px;" title="Export UML diagram or Studio project">
+        <option value="">Export UML...</option>
+        <option value="svg">UML Diagram (.svg)</option>
         <option value="mmd">Mermaid UML (.mmd)</option>
         <option value="puml">PlantUML (.puml)</option>
-        <option value="studio">Проект студии (.studio.json)</option>
+        <option value="studio">Studio Project (.studio.json)</option>
       </select>
       <input id="fileImportInput" type="file" accept=".json,.mmd,.puml,.txt" style="display:none">
     </div>
@@ -55,28 +55,28 @@
     <section id="paneArchitect" class="view-pane active">
       <aside class="arch-sidebar">
         <div class="card-hdr">
-          <span>Инспектор наброска</span>
-          <button id="btnSyncToLogic" class="primary sm" type="button" title="Перенести узлы и связи в Logic Studio">В Logic Studio &rarr;</button>
+          <span>Sketch Inspector</span>
+          <button id="btnSyncToLogic" class="primary sm" type="button" title="Sync nodes and edges to Logic Studio">To Logic Studio &rarr;</button>
         </div>
-        <button id="btnSyncFromLogic" class="sm" type="button" title="Обновить граф из Logic Studio">&larr; Обновить из Logic Studio</button>
+        <button id="btnSyncFromLogic" class="sm" type="button" title="Refresh graph from Logic Studio">&larr; Sync from Logic Studio</button>
         <div id="archInspector" class="subcard">
-          <div style="color:var(--muted)">Выделите узел на холсте или создайте новый блок сцены / концовки.</div>
+          <div style="color:var(--muted)">Select a node on the canvas or create a new scene / ending block.</div>
         </div>
 
         <div class="card-hdr" style="margin-top:4px;">
-          <span>Главы</span>
-          <button id="btnArchAddChapter" class="sm" type="button">+ Глава</button>
+          <span>Chapters</span>
+          <button id="btnArchAddChapter" class="sm" type="button">+ Chapter</button>
         </div>
         <div id="archChaptersList" style="display:flex;flex-direction:column;gap:6px;"></div>
       </aside>
 
       <div id="archCanvasWrap" class="arch-canvas-wrap">
         <div class="arch-toolbar">
-          <button id="btnArchAddScene" class="sm" type="button">+ Сцена</button>
-          <button id="btnArchAddEnding" class="sm danger" type="button">+ Концовка / Фейл</button>
-          <button id="btnArchLinkMode" class="sm" type="button">Режим связи: Выкл</button>
-          <button id="btnArchAutoLayout" class="sm" type="button">Авто-раскладка</button>
-          <button id="btnArchCenter" class="sm" type="button">Центр</button>
+          <button id="btnArchAddScene" class="sm" type="button">+ Scene</button>
+          <button id="btnArchAddEnding" class="sm danger" type="button">+ Ending / Fail</button>
+          <button id="btnArchLinkMode" class="sm" type="button">Link Mode: Off</button>
+          <button id="btnArchAutoLayout" class="sm" type="button">Auto-Layout</button>
+          <button id="btnArchCenter" class="sm" type="button">Center</button>
         </div>
         <div id="archViewport" class="arch-viewport">
           <div id="archChaptersLayer"></div>
@@ -90,12 +90,12 @@
     <section id="paneLogic" class="view-pane">
       <aside class="logic-nav">
         <div class="logic-nav-head">
-          <input id="logicSearch" type="text" placeholder="Поиск сцены или концовки...">
+          <input id="logicSearch" type="text" placeholder="Search scene or ending...">
           <div class="row">
-            <button id="btnLogicAddScene" class="sm col" type="button">+ Сцена</button>
-            <button id="btnLogicAddEnding" class="sm danger col" type="button">+ Концовка</button>
+            <button id="btnLogicAddScene" class="sm col" type="button">+ Scene</button>
+            <button id="btnLogicAddEnding" class="sm danger col" type="button">+ Ending</button>
           </div>
-          <button id="btnLogicMeta" class="sm" type="button">Настройки квеста и переменные</button>
+          <button id="btnLogicMeta" class="sm" type="button">Quest Settings &amp; Variables</button>
         </div>
         <div id="logicNavList" class="logic-nav-list"></div>
       </aside>
@@ -106,21 +106,21 @@
     <!-- RIGHT SIMULATOR DRAWER -->
     <aside id="simDrawer" class="sim-drawer">
       <div class="sim-hdr">
-        <span>Симулятор движка</span>
+        <span>Engine Simulator</span>
         <div class="row" style="gap:4px;">
-          <button id="btnSimRestart" class="sm" type="button">Заново</button>
+          <button id="btnSimRestart" class="sm" type="button">Restart</button>
           <button id="btnSimClose" class="ghost sm" type="button">&times;</button>
         </div>
       </div>
       <div id="simBody" class="sim-body">
-        <div style="color:var(--muted)">Нажмите «Тест в движке», чтобы запустить текущий проект в реальном QuestEngine.</div>
+        <div style="color:var(--muted)">Click "Test in Engine" to run the current project in QuestEngine.</div>
       </div>
     </aside>
   </main>
 
   <footer class="status-bar">
-    <div id="statusLeft">Готово к работе</div>
-    <div id="statusRight">Сцен: 0 | Концовок: 0 | Глав: 0</div>
+    <div id="statusLeft">Ready</div>
+    <div id="statusRight">Scenes: 0 | Endings: 0 | Chapters: 0</div>
   </footer>
 </div>
 
