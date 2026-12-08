@@ -72,6 +72,12 @@ def _delete_msg_ids_async(chat_id: int, mids: list[int]) -> None:
         return
 
     def _run() -> None:
+        if hasattr(bot, "delete_messages"):
+            try:
+                bot.delete_messages(chat_id, mids)
+                return
+            except Exception:
+                pass
         for mid in mids:
             try:
                 bot.delete_message(chat_id, mid)
