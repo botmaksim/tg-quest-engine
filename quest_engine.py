@@ -246,13 +246,14 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
             if isinstance(text_block, list):
                 for item in text_block:
                     if isinstance(item, dict) and item.get("ending_id") and item.get("countable", True) is not False:
+                        item_text = str(item.get("value", ""))
                         eid, etitle = resolve_ending_identity(
-                            str(item.get("value", "")),
+                            item_text,
                             explicit_id=item.get("ending_id"),
                             explicit_title=item.get("ending_title"),
                             prefix=f"scene_{sid}",
                         )
-                        catalog.setdefault(eid, {"id": eid, "title": etitle, "is_victory": True})
+                        catalog.setdefault(eid, {"id": eid, "title": etitle, "text": item_text, "is_victory": True})
                         registered_variants = True
             if not registered_variants:
                 default_text = _eval_default_scene_text(sdata)
@@ -262,17 +263,21 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                     explicit_title=sdata.get("ending_title"),
                     prefix=f"scene_{sid}",
                 )
-                catalog.setdefault(eid, {"id": eid, "title": etitle, "is_victory": True})
+                catalog.setdefault(eid, {"id": eid, "title": etitle, "text": default_text, "is_victory": True})
 
         for opt in sdata.get("options", []):
             for lb in opt.get("logic", []):
                 if "ending" in lb and lb.get("countable", True) is not False:
+                    end_txt = str(lb["ending"])
                     eid, etitle = resolve_ending_identity(
-                        str(lb["ending"]),
+                        end_txt,
                         explicit_id=lb.get("ending_id"),
                         explicit_title=lb.get("ending_title"),
                     )
-                    catalog.setdefault(eid, {"id": eid, "title": etitle, "is_victory": bool(lb.get("is_victory", False))})
+                    catalog.setdefault(
+                        eid,
+                        {"id": eid, "title": etitle, "text": end_txt, "is_victory": bool(lb.get("is_victory", False))},
+                    )
                 nxt = lb.get("next")
                 if nxt and nxt in scenes and nxt not in visited:
                     queue.append(nxt)
@@ -646,7 +651,7 @@ class QuestEngine:
             return None
         uid = str(user_id)
         qdef = self.quests[quest_id]
-        existing = self.store.load_progress(uid, quest_id) if preserve_progress else None
+        existing = self.store.load_progress(uid, quest_id)
 
         self.store.set_active_quest(uid, quest_id)
         if existing and preserve_progress and not existing.get("is_finished"):
@@ -1116,11 +1121,21 @@ class QuestEngine:
         unlocked_items: list[dict[str, Any]] = []
         for eid, meta in catalog.items():
             if eid in unlocked:
-                unlocked_items.append({"id": eid, "title": meta["title"], "is_victory": meta.get("is_victory", False)})
+                unlocked_items.append({
+                    "id": eid,
+                    "title": meta["title"],
+                    "text": meta.get("text", ""),
+                    "is_victory": meta.get("is_victory", False),
+                })
         # Include any non-catalog dynamic endings if ever triggered
         for eid, umeta in unlocked.items():
             if eid not in catalog:
-                unlocked_items.append({"id": eid, "title": umeta.get("title", eid), "is_victory": umeta.get("is_victory", False)})
+                unlocked_items.append({
+                    "id": eid,
+                    "title": umeta.get("title", eid),
+                    "text": umeta.get("text", ""),
+                    "is_victory": umeta.get("is_victory", False),
+                })
 
         total = qdef.total_endings
         unlocked_count = len(unlocked)
@@ -1133,6 +1148,22 @@ class QuestEngine:
             "locked_count": max(0, total - unlocked_count),
             "percent": pct,
             "unlocked_items": unlocked_items,
+        }
+
+    def get_ending_detail(self, user_id: str | int, ending_id: str, quest_id: str | None = None) -> dict[str, Any] | None:
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return None
+        qdef, rec = self._ensure_record(uid, qid)
+        if ending_id not in rec["unlocked_endings"]:
+            return None
+        meta = qdef.endings_catalog.get(ending_id) or rec["unlocked_endings"][ending_id]
+        return {
+            "id": ending_id,
+            "title": meta.get("title", ending_id),
+            "text": meta.get("text", ""),
+            "is_victory": meta.get("is_victory", False),
         }
 
     def get_status_summary(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any] | None:

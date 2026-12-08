@@ -293,12 +293,33 @@ class QuestEngineTestSuite(unittest.TestCase):
                 self.text = text
                 self.callback_data = callback_data
 
+        class DummyKeyboardButton:
+            def __init__(self, text):
+                self.text = text
+
         class DummyMarkup:
             def __init__(self, row_width=1):
                 self.buttons = []
             def add(self, *btns):
                 self.buttons.extend(btns)
                 return self
+            def row(self, *btns):
+                self.buttons.extend(btns)
+                return self
+
+        class DummyReplyMarkup:
+            def __init__(self, resize_keyboard=True, one_time_keyboard=False, selective=False, **_kw):
+                self.buttons = []
+            def row(self, *btns):
+                self.buttons.extend(btns)
+                return self
+            def add(self, *btns):
+                self.buttons.extend(btns)
+                return self
+
+        class DummyReplyRemove:
+            def __init__(self, selective=False):
+                self.buttons = []
 
         class DummyBotCommand:
             def __init__(self, command, description):
@@ -308,9 +329,13 @@ class QuestEngineTestSuite(unittest.TestCase):
         class DummyApiException(Exception):
             pass
 
+        registered_commands: list[object] = []
+
         class DummyTeleBot:
             def __init__(self, token):
                 self.token = token
+            def set_my_commands(self, cmds):
+                registered_commands.extend(cmds)
             def message_handler(self, **_kw):
                 return lambda fn: fn
             def callback_query_handler(self, **_kw):
@@ -328,6 +353,9 @@ class QuestEngineTestSuite(unittest.TestCase):
 
         fake_types.InlineKeyboardButton = DummyButton
         fake_types.InlineKeyboardMarkup = DummyMarkup
+        fake_types.KeyboardButton = DummyKeyboardButton
+        fake_types.ReplyKeyboardMarkup = DummyReplyMarkup
+        fake_types.ReplyKeyboardRemove = DummyReplyRemove
         fake_types.BotCommand = DummyBotCommand
         fake_telebot.types = fake_types
         fake_telebot.TeleBot = DummyTeleBot
@@ -350,52 +378,67 @@ class QuestEngineTestSuite(unittest.TestCase):
             sys.modules.pop("telegram_bot", None)
             tg_mod = importlib.import_module("telegram_bot")
 
-            msg = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=10)
+            # Commands: no /status, no parenthetical explanations
+            self.assertFalse(hasattr(tg_mod, "cmd_status"))
+            cmd_names = [c.command for c in registered_commands]
+            self.assertNotIn("status", cmd_names)
+            for c in registered_commands:
+                self.assertNotIn("(", c.description)
+
+            msg = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=10, text="")
             tg_mod.cmd_start(msg)
-            self.assertTrue(any("Общага, утро" in m[0] and m[1] == "HTML" for m in sent_messages))
+            # First message is chapter splash, second is scene without repeated chapter header
+            self.assertTrue(any("📖 <b>Глава 1: Утро в общаге</b>" == m[0] for m in sent_messages))
+            scene_msgs = [m for m in sent_messages if "Глаза открываются" in m[0] or "Будильник" in m[0] or "проснулись" in m[0].lower() or (m[2] and isinstance(m[2], DummyReplyMarkup))]
+            self.assertTrue(scene_msgs)
+            self.assertNotIn("Глава 1:", scene_msgs[-1][0])
 
-            # Click option 1 (alarm snooze kill -> end_02) -> auto-rolls back to chapter 1 AND adds rb|fail button!
-            call_die = types.SimpleNamespace(id="c1", message=msg, data="opt|scene_1|1")
-            tg_mod.handle_callback(call_die)
-            self.assertTrue(any("Восстание машин" in m[0] and m[1] == "HTML" for m in edited_messages))
-            self.assertTrue(any("Автооткат к началу главы" in m[0] for m in sent_messages))
-            self.assertTrue(any(m[2] and any(b.callback_data == "rb|fail" for b in m[2].buttons) for m in sent_messages))
+            # Choose option 1 ("Выключить будильник" -> end_02) via ReplyKeyboard text
+            sent_messages.clear()
+            msg_die = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=11, text="Выключить будильник")
+            tg_mod.handle_text_choice(msg_die)
+            joined_sent = "\n".join(m[0] for m in sent_messages)
+            self.assertIn("Восстание машин", joined_sent)
+            self.assertNotIn("КОНЕЦ ВЕТКИ", joined_sent)
+            self.assertNotIn("Эта концовка уже была открыта", joined_sent)
+            self.assertNotIn("Автооткат к началу главы", joined_sent)
+            self.assertNotIn("Флаги:", joined_sent)
+            self.assertTrue(any("📖 <b>Глава 1: Утро в общаге</b>" == m[0] for m in sent_messages))
+            self.assertTrue(any(m[2] and any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for b in m[2].buttons) for m in sent_messages))
 
-            # Click rb|fail to jump right back to fail scene
-            call_fail_rb = types.SimpleNamespace(id="c2", message=msg, data="rb|fail")
-            tg_mod.handle_callback(call_fail_rb)
-            self.assertTrue(any("Возврат к месту провала" in m[0] for m in sent_messages))
+            # Click "↩️ Вернуться к провалу" -> silent jump without leaking flags
+            sent_messages.clear()
+            msg_rb = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=12, text=tg_mod.RETURN_TO_FAIL_LABEL)
+            tg_mod.handle_text_choice(msg_rb)
+            joined_rb = "\n".join(m[0] for m in sent_messages)
+            self.assertNotIn("Возврат к месту провала", joined_rb)
+            self.assertNotIn("Флаги:", joined_rb)
+            self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
 
-            # Open /menu and /chapters and /endings
+            # Open /menu, /chapters, and interactive /endings
+            sent_messages.clear()
             tg_mod.cmd_menu(msg)
-            self.assertTrue(any("Менеджер глав" in m[0] or (m[2] and any("Менеджер глав" in b.text for b in m[2].buttons)) for m in sent_messages))
             tg_mod.cmd_chapters(msg)
             self.assertTrue(any("Менеджер глав" in m[0] for m in sent_messages))
             tg_mod.cmd_endings(msg)
-            self.assertTrue(any("Восстание машин" in m[0] for m in sent_messages))
+            self.assertTrue(any("Восстание машин" in b.text for m in sent_messages if m[2] for b in m[2].buttons))
 
-            # Test smart wrapping when scene has an option > INLINE_BTN_MAX (learn_1 has 67-char option)
-            view_learn = tg_mod.engine.get_current_view(555, "quest")
-            view_learn.scene_id = "learn_1"
-            view_learn.options = [
-                (0, "Короткий выбор"),
-                (2, "Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)"),
-            ]
-            body, mk = tg_mod._build_scene_payload(view_learn)
-            self.assertIn("<b>Варианты:</b>", body)
-            self.assertIn("Искать мудреца", body)
-            for b in mk.buttons:
-                self.assertLessEqual(len(b.text), tg_mod.INLINE_BTN_MAX + 2)
+            # Click unlocked ending in /endings -> shows full ending text + back button
+            call_end_view = types.SimpleNamespace(id="ce1", message=msg, data="end_view|end_02|0")
+            tg_mod.handle_callback(call_end_view)
+            self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
 
-            # Ensure no cheesy UI emojis remain in engine/bot messages & buttons
-            import re
-            ui_emoji_re = re.compile(r"[📚📖🔙🔄📍🚩🧭💾🆕🔁👑🔒✅🎮↩▶💀]")
-            for text, _pm, mk in sent_messages:
-                if "ДИСКЛЕЙМЕР" not in text:
-                    self.assertIsNone(ui_emoji_re.search(text), msg=f"Unexpected emoji in message: {text}")
-                if mk:
-                    for b in mk.buttons:
-                        self.assertIsNone(ui_emoji_re.search(b.text), msg=f"Unexpected emoji in button: {b.text}")
+            # Test 2-line ReplyKeyboard wrapping without "Варианты:" block
+            wrapped = tg_mod.wrap_reply_button("Искать мудреца, который умнее тебя (у него памяти 16 мегабайт)")
+            self.assertIn("\n", wrapped)
+            lines = wrapped.split("\n")
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(all(len(line) > 0 for line in lines))
+
+            # Test preserve_progress=False preserves unlocked_endings
+            tg_mod.engine.start_quest(555, "quest", preserve_progress=False)
+            ov = tg_mod.engine.get_endings_overview(555, "quest")
+            self.assertGreaterEqual(ov["unlocked_count"], 1)
             tg_mod.engine.close()
         finally:
             sys.modules.pop("telegram_bot", None)
