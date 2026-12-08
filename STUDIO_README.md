@@ -29,7 +29,8 @@ Click **Guide (?)** in the top bar (or press `?`) at any time for the built-in i
 
 ## 3. Tool 2: Interactive UML Quest Compiler (Main Workspace)
 
-* **Click any Scene or Ending card** to edit its chapter, conditional text variants, or ending metadata (`ending_id`, `ending_title`, `sticker`, `countable`, `Victory`).
+* **Click any Scene or Ending card** to edit its chapter, conditional text variants, image (`Image`: local path under `assets/` or `quests/`, URL, or Telegram `file_id` with live preview), or ending metadata (`ending_id`, `ending_title`, `image`, `sticker`, `countable`, `Victory`).
+* Use `\n---\n` inside scene text (or a list of strings in JSON) to split a scene into multiple sequential Telegram messages, and inspect scene/ending images live inside the **Engine Simulator**.
 * **Click any Transition arrow or label pill** (or click an option chip inside a Scene card) to edit:
   * **Choice Button Label** (shown on Telegram `ReplyKeyboardMarkup`)
   * **Flag Actions (`actions`)**: No-Code Builder (`=`, `+=`, `-=`, `Toggle`) or **Py** mode for arbitrary Python
