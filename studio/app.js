@@ -490,24 +490,61 @@
 
   const undoStack = [];
   let isUndoing = false;
+  let saveTimer = null;
+  let vpRafId = 0;
+  let dragRafId = 0;
+  let navSearchTimer = null;
 
-  function saveLocal(markDirty = true) {
+  const scheduleRaf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : (fn(), 0));
+  const cancelRaf = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); };
+  const makeFrag = () => (typeof document.createDocumentFragment === 'function' ? document.createDocumentFragment() : null);
+  const closestMatch = (el, sel) => (el && typeof el.closest === 'function' ? el.closest(sel) : null);
+
+  function scheduleViewportTransform() {
+    if (vpRafId) return;
+    vpRafId = scheduleRaf(() => {
+      vpRafId = 0;
+      const vp = document.getElementById('umlViewport');
+      if (vp) vp.style.transform = `translate(${state.uml.panX}px, ${state.uml.panY}px) scale(${state.uml.zoom})`;
+    });
+  }
+
+  function saveLocal(markDirty = true, skipStatus = false) {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
     state.dirty = Boolean(markDirty);
+    const snap = JSON.stringify(state.project);
     if (!isUndoing) {
-      const snap = JSON.stringify(state.project);
       if (undoStack[undoStack.length - 1] !== snap) {
         undoStack.push(snap);
         if (undoStack.length > 25) undoStack.shift();
       }
     }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
+      localStorage.setItem(STORAGE_KEY, snap);
       localStorage.setItem(STORAGE_DIRTY_KEY, state.dirty ? '1' : '0');
     } catch (_e) {}
-    updateStatusCounts();
+    if (!skipStatus) updateStatusCounts();
+  }
+
+  function scheduleSaveLocal(markDirty = true) {
+    state.dirty = Boolean(markDirty);
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      saveLocal(state.dirty, true);
+    }, 450);
+  }
+
+  function flushSaveLocal() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      saveLocal(state.dirty, true);
+    }
   }
 
   function undoLast() {
+    flushSaveLocal();
     if (undoStack.length < 2) { setStatus('Nothing to undo.', 'warn'); return; }
     undoStack.pop();
     const prev = undoStack[undoStack.length - 1];
@@ -623,6 +660,79 @@
     return sel.type === 'edge' && sel.sceneId === e.from && sel.optIndex === e.optIndex && sel.ruleIndex === e.ruleIndex;
   }
 
+  function findCanvasNodeEl(id) {
+    const layer = document.getElementById('umlNodesLayer');
+    if (!layer || typeof layer.querySelector !== 'function') return null;
+    try { return layer.querySelector(`.uml-node[data-id="${CSS.escape(id)}"]`); } catch (_e) { return null; }
+  }
+
+  function buildInfBadgeHtml(sid, infCnt, isMutedInf, isSel) {
+    if (!infCnt || (!isMutedInf && !isSel)) return '';
+    return `<button type="button" class="uml-inf-badge ${isMutedInf ? 'muted' : ''}" data-inf-toggle="${escAttr(sid)}" title="${isMutedInf ? 'Outgoing green flag lines hidden (click to show)' : 'Outgoing green flag lines visible (click to hide)'}">${isMutedInf ? '🚫' : '⚡'} ${infCnt}</button>`;
+  }
+
+  function patchSceneNodeOnCanvas(sid) {
+    const p = state.project;
+    const sc = p.scenes && p.scenes[sid];
+    const el = findCanvasNodeEl(sid);
+    if (!sc || !el) return;
+    const hdrTitle = el.querySelector('.uml-node-hdr > span:first-child');
+    if (hdrTitle) hdrTitle.textContent = sc.ending_title || sid;
+    const bodyEl = el.querySelector('.uml-node-body');
+    if (bodyEl) {
+      const txt = (sc.text && sc.text[0] && sc.text[0].value) || '(empty text)';
+      if (sc.is_ending) {
+        bodyEl.innerHTML = `${escHtml(txt)}${renderNodeStickerBadge(sc.sticker)}`;
+      } else {
+        bodyEl.textContent = txt;
+      }
+    }
+  }
+
+  function patchEndingNodeOnCanvas(eid) {
+    const p = state.project;
+    const e = p.endings && p.endings[eid];
+    const el = findCanvasNodeEl(eid);
+    if (e && el) {
+      const hdrTitle = el.querySelector('.uml-node-hdr > span:first-child');
+      if (hdrTitle) hdrTitle.textContent = e.ending_title || eid;
+      const bodyEl = el.querySelector('.uml-node-body');
+      if (bodyEl) bodyEl.innerHTML = `${escHtml(e.ending || '(ending text)')}${renderNodeStickerBadge(e.sticker)}`;
+    }
+    const navList = document.getElementById('umlNavList');
+    if (e && navList && typeof navList.querySelector === 'function') {
+      try {
+        const navSpan = navList.querySelector(`.nav-item[data-nav-id="${CSS.escape(eid)}"] > span:first-child`);
+        if (navSpan) navSpan.textContent = e.ending_title || eid;
+      } catch (_e) {}
+    }
+  }
+
+  function patchEdgeLabelOnCanvas(sid, oi, labelText) {
+    const lbl = labelText || `Option ${oi + 1}`;
+    const el = findCanvasNodeEl(sid);
+    if (el && typeof el.querySelector === 'function') {
+      const chip = el.querySelector(`.uml-opt-chip[data-oi="${oi}"]`);
+      if (chip) chip.textContent = lbl;
+    }
+    const svg = document.getElementById('umlSvg');
+    if (svg && typeof svg.querySelectorAll === 'function') {
+      const shortLbl = lbl.length > 22 ? lbl.slice(0, 21) + '…' : lbl;
+      const w = Math.max(56, shortLbl.length * 6.5 + 14);
+      const hw = w / 2;
+      svg.querySelectorAll(`.edge-pill[data-edge-opt="${CSS.escape(`${sid}|${oi}`)}"]`).forEach((g) => {
+        const rect = g.querySelector('rect');
+        const txt = g.querySelector('text');
+        if (rect && txt) {
+          const cx = Number(txt.getAttribute('x')) || 0;
+          rect.setAttribute('x', String(cx - hw));
+          rect.setAttribute('width', String(w));
+          txt.textContent = shortLbl;
+        }
+      });
+    }
+  }
+
   function renderUml() {
     autoLayoutProject(state.project);
     renderUmlNav();
@@ -631,41 +741,129 @@
     updateStatusCounts();
   }
 
+  function renderUmlSelectionOnly() {
+    const p = state.project;
+    const nodesLayer = document.getElementById('umlNodesLayer');
+    const renderedOk = state.uml.renderedForCount === (Object.keys(p.scenes).length + Object.keys(p.endings).length) &&
+      nodesLayer && nodesLayer.children && nodesLayer.children.length > 0;
+    if (!renderedOk) {
+      renderUml();
+      return;
+    }
+
+    const sel = state.uml.selection;
+    const selNodeId = (sel.type === 'scene' || sel.type === 'ending') ? sel.id : null;
+    const allInfEdges = getFlagInfluenceEdges();
+    const visibleInfEdges = allInfEdges.filter((inf) => !inf.hidden);
+    const infOutCountByNode = {};
+    allInfEdges.forEach((inf) => { infOutCountByNode[inf.from] = (infOutCountByNode[inf.from] || 0) + inf.vars.length; });
+
+    const connOutIds = new Set();
+    const connInIds = new Set();
+    const connInfIds = new Set();
+    if (selNodeId) {
+      getAllUmlEdges().forEach((e) => {
+        if (e.from === selNodeId) connOutIds.add(e.to);
+        if (e.to === selNodeId) connInIds.add(e.from);
+      });
+      if (state.uml.showInfluence) {
+        visibleInfEdges.forEach((inf) => {
+          if (inf.from === selNodeId) connInfIds.add(inf.to);
+          if (inf.to === selNodeId) connInfIds.add(inf.from);
+        });
+      }
+    }
+
+    const children = nodesLayer.children;
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i];
+      const id = el.dataset && el.dataset.id;
+      if (!id) continue;
+      const isSel = id === selNodeId;
+      el.classList.toggle('selected', isSel);
+      el.classList.toggle('connected-out', !isSel && connOutIds.has(id));
+      el.classList.toggle('connected-in', !isSel && connInIds.has(id));
+      el.classList.toggle('connected-inf', !isSel && !connOutIds.has(id) && !connInIds.has(id) && connInfIds.has(id));
+      el.classList.toggle('dimmed', Boolean(selNodeId) && !isSel && !connOutIds.has(id) && !connInIds.has(id) && !connInfIds.has(id));
+
+      if (p.scenes[id]) {
+        const slot = el.querySelector('[data-badge-slot]');
+        if (slot) {
+          const isEnd = Boolean(p.scenes[id].is_ending);
+          const pill = isEnd
+            ? `<span class="nav-pill ${p.scenes[id].is_victory !== false ? 'win' : 'end'}">${p.scenes[id].is_victory !== false ? 'Victory' : 'Ending'}</span>`
+            : '<span class="nav-pill">Scene</span>';
+          const infCnt = infOutCountByNode[id] || 0;
+          const isMuted = Boolean((p.hiddenInfluenceFrom || {})[id]);
+          slot.innerHTML = buildInfBadgeHtml(id, infCnt, isMuted, isSel) + pill;
+        }
+      }
+    }
+
+    const chLayer = document.getElementById('umlChaptersLayer');
+    if (chLayer && chLayer.children) {
+      const sgSelId = sel.type === 'subgroup' ? sel.id : '';
+      for (let i = 0; i < chLayer.children.length; i++) {
+        const box = chLayer.children[i];
+        if (box.dataset && box.dataset.sgId) box.classList.toggle('selected', box.dataset.sgId === sgSelId);
+      }
+    }
+
+    const navList = document.getElementById('umlNavList');
+    if (navList && navList.children) {
+      for (let i = 0; i < navList.children.length; i++) {
+        const item = navList.children[i];
+        if (item.dataset && item.dataset.navId) {
+          item.classList.toggle('active', item.dataset.navId === selNodeId);
+        }
+      }
+    }
+
+    renderUmlEdges(allInfEdges);
+    renderUmlInspector();
+  }
+
   function renderUmlNav() {
     const list = document.getElementById('umlNavList');
     const q = state.uml.search.trim().toLowerCase();
     const p = state.project;
     const sel = state.uml.selection;
     list.innerHTML = '';
+    const frag = makeFrag();
+    const target = frag || list;
 
     const secS = document.createElement('div');
     secS.className = 'nav-sec';
     secS.textContent = `Scenes (${Object.keys(p.scenes).length})`;
-    list.appendChild(secS);
+    target.appendChild(secS);
 
     Object.entries(p.scenes).forEach(([sid, sc]) => {
-      if (q && !sid.toLowerCase().includes(q) && !JSON.stringify(sc.text).toLowerCase().includes(q)) return;
+      if (q && !sid.toLowerCase().includes(q) && !(sc.ending_title || '').toLowerCase().includes(q)) {
+        const txtMatch = (sc.text || []).some((t) => String(t.value || '').toLowerCase().includes(q));
+        if (!txtMatch) return;
+      }
       const item = document.createElement('div');
       item.className = `nav-item ${sel.type === 'scene' && sel.id === sid ? 'active' : ''}`;
+      item.dataset.navId = sid;
       const badge = sc.is_ending ? `<span class="nav-pill ${sc.is_victory !== false ? 'win' : 'end'}">${sc.is_victory !== false ? 'Win' : 'End'}</span>` : `<span class="nav-pill">${(sc.options || []).length}</span>`;
       item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>${badge}`;
-      item.onclick = () => focusUmlNode(sid);
-      list.appendChild(item);
+      target.appendChild(item);
     });
 
     const secE = document.createElement('div');
     secE.className = 'nav-sec';
     secE.textContent = `Endings & Fails (${Object.keys(p.endings).length})`;
-    list.appendChild(secE);
+    target.appendChild(secE);
 
     Object.entries(p.endings).forEach(([eid, e]) => {
       if (q && !eid.toLowerCase().includes(q) && !(e.ending_title || '').toLowerCase().includes(q)) return;
       const item = document.createElement('div');
       item.className = `nav-item ${sel.type === 'ending' && sel.id === eid ? 'active' : ''}`;
+      item.dataset.navId = eid;
       item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(e.ending_title || eid)}</span><span class="nav-pill ${e.isVictory ? 'win' : 'end'}">${e.isVictory ? 'Win' : 'End'}</span>`;
-      item.onclick = () => focusUmlNode(eid);
-      list.appendChild(item);
+      target.appendChild(item);
     });
+    if (frag) list.appendChild(frag);
   }
 
   function focusUmlNode(nodeId) {
@@ -679,9 +877,22 @@
       const z = state.uml.zoom || 1;
       state.uml.panX = Math.round(rect.width / 2 - (pos.x + 122) * z);
       state.uml.panY = Math.round(rect.height / 2 - (pos.y + 70) * z);
+      const vp = document.getElementById('umlViewport');
+      if (vp) vp.style.transform = `translate(${state.uml.panX}px, ${state.uml.panY}px) scale(${state.uml.zoom})`;
     }
-    renderUml();
+    renderUmlSelectionOnly();
   }
+
+  const renderNodeStickerBadge = (ref) => {
+    const s = String(ref || '').trim();
+    if (!s) return '';
+    const meta = state.stickers.index[s] || {};
+    const showThumb = canRenderStickerPreview(s) && !(meta.isVideo || meta.is_video) && !/\.webm(?:$|\?)/i.test(s) && !(meta.isAnimated || meta.is_animated);
+    const thumb = showThumb
+      ? `<img class="sticker-node-thumb" src="${escAttr(resolveStickerPreview(s))}" alt="" loading="lazy" decoding="async">`
+      : '';
+    return `<div class="sticker-node-badge" title="${escAttr(s)}">${thumb}<span>${escHtml(meta.emoji || '🎭')} Sticker</span></div>`;
+  };
 
   function renderUmlCanvas() {
     const p = state.project;
@@ -692,6 +903,8 @@
     // Chapters & Visual Subgroups
     const chLayer = document.getElementById('umlChaptersLayer');
     chLayer.innerHTML = '';
+    const chFrag = makeFrag();
+    const chTarget = chFrag || chLayer;
     const sel = state.uml.selection;
 
     p.chapters.forEach((ch, cidx) => {
@@ -748,6 +961,7 @@
         const isSel = sel.type === 'subgroup' && sel.id === sg.id;
         sBox.className = `uml-subgroup-box${isSel ? ' selected' : ''}`;
         sBox.dataset.tone = String(tone);
+        sBox.dataset.sgId = sg.id;
         sBox.style.left = `${sMinX}px`;
         sBox.style.top = `${sMinY}px`;
         sBox.style.width = `${sMaxX - sMinX}px`;
@@ -755,13 +969,9 @@
 
         const sHdr = document.createElement('div');
         sHdr.className = 'uml-subgroup-hdr';
+        sHdr.dataset.sgId = sg.id;
         sHdr.textContent = `${sg.title} (${(sg.scenes || []).length})`;
         sHdr.title = 'Click to edit subgroup or assign scenes';
-        sHdr.onclick = (ev) => {
-          ev.stopPropagation();
-          state.uml.selection = { type: 'subgroup', id: sg.id };
-          renderUml();
-        };
         sBox.appendChild(sHdr);
         sgBoxes.push(sBox);
       });
@@ -774,21 +984,21 @@
       box.style.height = `${maxY - minY + 64}px`;
       const hdr = document.createElement('div');
       hdr.className = 'uml-chapter-hdr';
+      hdr.dataset.chapIdx = String(cidx);
       hdr.textContent = ch.title;
       hdr.title = 'Click to edit chapter & subgroups';
-      hdr.onclick = (ev) => {
-        ev.stopPropagation();
-        state.uml.selection = { type: 'chapter', index: cidx };
-        renderUmlInspector();
-      };
       box.appendChild(hdr);
-      chLayer.appendChild(box);
-      sgBoxes.forEach((sb) => chLayer.appendChild(sb));
+      chTarget.appendChild(box);
+      sgBoxes.forEach((sb) => chTarget.appendChild(sb));
     });
+    if (chFrag) chLayer.appendChild(chFrag);
 
     // Nodes
     const nodesLayer = document.getElementById('umlNodesLayer');
     nodesLayer.innerHTML = '';
+    const nFrag = makeFrag();
+    const nTarget = nFrag || nodesLayer;
+
     const selNodeId = (sel.type === 'scene' || sel.type === 'ending') ? sel.id : null;
     const allInfEdges = getFlagInfluenceEdges();
     const visibleInfEdges = allInfEdges.filter((inf) => !inf.hidden);
@@ -820,23 +1030,6 @@
       return 'dimmed';
     };
 
-    const renderNodeStickerBadge = (ref) => {
-      const s = String(ref || '').trim();
-      if (!s) return '';
-      const meta = state.stickers.index[s] || {};
-      const showThumb = canRenderStickerPreview(s) && !(meta.isVideo || meta.is_video) && !/\.webm(?:$|\?)/i.test(s) && !(meta.isAnimated || meta.is_animated);
-      const thumb = showThumb
-        ? `<img class="sticker-node-thumb" src="${escAttr(resolveStickerPreview(s))}" alt="" loading="lazy" decoding="async">`
-        : '';
-      return `<div class="sticker-node-badge" title="${escAttr(s)}">${thumb}<span>${escHtml(meta.emoji || '🎭')} Sticker</span></div>`;
-    };
-
-    const bindBadgeImgErrors = (el) => {
-      el.querySelectorAll('.sticker-node-thumb').forEach((img) => {
-        img.addEventListener('error', () => { img.style.display = 'none'; });
-      });
-    };
-
     Object.entries(p.scenes).forEach(([sid, sc]) => {
       const pos = p.layout[sid] || { x: 80, y: 80 };
       const el = document.createElement('div');
@@ -855,45 +1048,18 @@
 
       const infCnt = infOutCountByNode[sid] || 0;
       const isMutedInf = Boolean((p.hiddenInfluenceFrom || {})[sid]);
-      const infBadge = infCnt && (isMutedInf || (sel.type === 'scene' && sel.id === sid))
-        ? `<button type="button" class="uml-inf-badge ${isMutedInf ? 'muted' : ''}" data-inf-toggle="${escAttr(sid)}" title="${isMutedInf ? 'Outgoing green flag lines hidden (click to show)' : 'Outgoing green flag lines visible (click to hide)'}">${isMutedInf ? '🚫' : '⚡'} ${infCnt}</button>`
-        : '';
+      const infBadge = buildInfBadgeHtml(sid, infCnt, isMutedInf, sel.type === 'scene' && sel.id === sid);
 
       el.innerHTML = `
         <div class="uml-node-hdr">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>
-          <span style="display:inline-flex;align-items:center;gap:4px;flex:none;">${infBadge}${pill}</span>
+          <span data-badge-slot="1" style="display:inline-flex;align-items:center;gap:4px;flex:none;">${infBadge}${pill}</span>
         </div>
         <div class="uml-node-body">${escHtml(txt)}${sc.is_ending ? renderNodeStickerBadge(sc.sticker) : ''}</div>
         ${(sc.options || []).length ? `<div class="uml-node-opts">${optChips}${more}</div>` : ''}
         <div class="uml-port" title="Click or drag to link to another node"></div>
       `;
-
-      bindBadgeImgErrors(el);
-      const infToggleBtn = el.querySelector('[data-inf-toggle]');
-      if (infToggleBtn) {
-        infToggleBtn.addEventListener('mousedown', (ev) => ev.stopPropagation());
-        infToggleBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          p.hiddenInfluenceFrom = p.hiddenInfluenceFrom || {};
-          if (p.hiddenInfluenceFrom[sid]) delete p.hiddenInfluenceFrom[sid];
-          else p.hiddenInfluenceFrom[sid] = true;
-          saveLocal();
-          renderUml();
-        });
-      }
-      el.querySelectorAll('.uml-opt-chip').forEach((chip) => {
-        chip.addEventListener('mousedown', (ev) => ev.stopPropagation());
-        chip.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          const oi = Number(chip.dataset.oi);
-          state.uml.selection = { type: 'edge', sceneId: sid, optIndex: oi, ruleIndex: 0 };
-          renderUml();
-        });
-      });
-
-      el.addEventListener('mousedown', (ev) => onUmlNodeMouseDown(ev, sid));
-      nodesLayer.appendChild(el);
+      nTarget.appendChild(el);
     });
 
     Object.entries(p.endings).forEach(([eid, e]) => {
@@ -911,12 +1077,12 @@
         </div>
         <div class="uml-node-body">${escHtml(e.ending || '(ending text)')}${renderNodeStickerBadge(e.sticker)}</div>
       `;
-      bindBadgeImgErrors(el);
-      el.addEventListener('mousedown', (ev) => onUmlNodeMouseDown(ev, eid));
-      nodesLayer.appendChild(el);
+      nTarget.appendChild(el);
     });
 
-    renderUmlEdges();
+    if (nFrag) nodesLayer.appendChild(nFrag);
+    state.uml.renderedForCount = Object.keys(p.scenes).length + Object.keys(p.endings).length;
+    renderUmlEdges(allInfEdges);
   }
 
   function getFlagInfluenceEdges() {
@@ -991,13 +1157,16 @@
     return out;
   }
 
-  function renderUmlEdges() {
+  function renderUmlEdges(precomputedInfEdges = null) {
     const svg = document.getElementById('umlSvg');
     const p = state.project;
     const edges = getAllUmlEdges();
-    svg.innerHTML = `<defs><marker id="umlArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker><marker id="infArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/></marker></defs>`;
+    const selNodeId = (state.uml.selection.type === 'scene' || state.uml.selection.type === 'ending') ? state.uml.selection.id : null;
 
-    const pillNodes = [];
+    const svgParts = [
+      '<defs><marker id="umlArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker><marker id="infArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/></marker></defs>'
+    ];
+    const pillParts = [];
     const placedChoicePills = [];
     const pairTotals = {};
     edges.forEach((e) => {
@@ -1028,37 +1197,21 @@
         mx = (x1 + x2) / 2;
         my = (y1 + y2) / 2 + arcShift * 0.6;
       } else {
-        // Loop / backward edge: arc cleanly above both cards
         const topY = Math.min(a.y, b.y) - 55 - (e.optIndex % 3) * 24 - pIdx * 16;
         d = `M ${x1} ${y1} C ${x1 + 70} ${topY}, ${x2 - 70} ${topY}, ${x2} ${y2}`;
         mx = (x1 + x2) / 2;
         my = topY + 12;
       }
       const selected = isEdgeSelected(e);
-      const selNodeId = (state.uml.selection.type === 'scene' || state.uml.selection.type === 'ending') ? state.uml.selection.id : null;
       const isOut = selNodeId && e.from === selNodeId;
       const isIn = selNodeId && e.to === selNodeId;
       const isConnected = isOut || isIn;
       const dimCls = selNodeId && !isConnected ? 'dimmed' : '';
+      const edgeAttr = escAttr(`${e.from}|${e.optIndex}|${e.ruleIndex}`);
+      const optAttr = escAttr(`${e.from}|${e.optIndex}`);
 
-      const selectThisEdge = (ev) => {
-        ev.stopPropagation();
-        state.uml.selection = { type: 'edge', sceneId: e.from, optIndex: e.optIndex, ruleIndex: e.ruleIndex };
-        renderUml();
-      };
-
-      const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      hit.setAttribute('d', d);
-      hit.setAttribute('class', 'uml-edge-hit');
-      hit.addEventListener('click', selectThisEdge);
-
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', d);
-      path.setAttribute('class', `uml-edge ${e.isVictory ? 'to-victory' : e.isEnding ? 'to-ending' : ''} ${selected ? 'selected' : ''} ${isOut ? 'connected-out' : ''} ${isIn ? 'connected-in' : ''} ${dimCls}`);
-      path.setAttribute('marker-end', 'url(#umlArr)');
-
-      svg.appendChild(hit);
-      svg.appendChild(path);
+      svgParts.push(`<path d="${d}" class="uml-edge-hit" data-edge="${edgeAttr}"/>`);
+      svgParts.push(`<path d="${d}" class="uml-edge ${e.isVictory ? 'to-victory' : e.isEnding ? 'to-ending' : ''} ${selected ? 'selected' : ''} ${isOut ? 'connected-out' : ''} ${isIn ? 'connected-in' : ''} ${dimCls}" marker-end="url(#umlArr)"/>`);
 
       const shortLbl = e.label.length > 22 ? e.label.slice(0, 21) + '…' : e.label;
       const w = Math.max(56, shortLbl.length * 6.5 + 14);
@@ -1070,17 +1223,13 @@
         tries++;
       }
       placedChoicePills.push({ x: mx, y: py, hw, hh });
-      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      g.setAttribute('class', `edge-pill ${selected ? 'selected' : ''} ${isConnected ? 'connected' : ''} ${dimCls}`);
-      g.innerHTML = `<rect x="${mx - hw}" y="${py - 10}" width="${w}" height="20"></rect><text x="${mx}" y="${py}">${escHtml(shortLbl)}</text>`;
-      g.addEventListener('click', selectThisEdge);
-      pillNodes.push(g);
+      pillParts.push(`<g class="edge-pill ${selected ? 'selected' : ''} ${isConnected ? 'connected' : ''} ${dimCls}" data-edge="${edgeAttr}" data-edge-opt="${optAttr}"><rect x="${mx - hw}" y="${py - 10}" width="${w}" height="20"/><text x="${mx}" y="${py}">${escHtml(shortLbl)}</text></g>`);
     });
 
     // Bundled, port-distributed, interval-tracked green Flag Influence edges
     if (state.uml.showInfluence) {
-      const selNodeId = (state.uml.selection.type === 'scene' || state.uml.selection.type === 'ending') ? state.uml.selection.id : null;
-      const visInf = getFlagInfluenceEdges().filter((inf) => !inf.hidden && p.layout[inf.from] && p.layout[inf.to]);
+      const sourceInf = precomputedInfEdges || getFlagInfluenceEdges();
+      const visInf = sourceInf.filter((inf) => !inf.hidden && p.layout[inf.from] && p.layout[inf.to]);
 
       const outSlots = {};
       const inSlots = {};
@@ -1100,16 +1249,15 @@
       Object.values(outSlots).forEach((arr) => arr.forEach((inf, idx) => outIdxMap.set(inf, { idx, n: arr.length })));
       Object.values(inSlots).forEach((arr) => arr.forEach((inf, idx) => inIdxMap.set(inf, { idx, n: arr.length })));
 
-      // Process shorter horizontal spans first so long lines nest smoothly in outer non-overlapping lanes
       const sortedInf = [...visInf].sort((a, b) => {
         const spanA = Math.abs(p.layout[a.to].x - p.layout[a.from].x);
         const spanB = Math.abs(p.layout[b.to].x - p.layout[b.from].x);
         return spanA - spanB || p.layout[a.from].y - p.layout[b.from].y;
       });
 
-      const placedTracks = []; // { y, l, r }
-      const placedGutterX = []; // { x, t, b }
-      const placedPills = []; // { x, y, hw, hh }
+      const placedTracks = [];
+      const placedGutterX = [];
+      const placedPills = [];
 
       sortedInf.forEach((inf) => {
         const a = p.layout[inf.from], b = p.layout[inf.to];
@@ -1122,7 +1270,6 @@
 
         let d, mx, my;
         if (Math.abs(a.x - b.x) < 42) {
-          // Same-column link: clean left gutter arc instead of cutting downward through stacked cards
           const yStart = a.y + 30 + (oInfo.idx % 3) * 14;
           const yEnd = b.y + 30 + (iInfo.idx % 3) * 14;
           const xStart = a.x;
@@ -1154,11 +1301,7 @@
           my = 0.125 * (y1 + y2) + 0.75 * trackY;
         }
 
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', d);
-        path.setAttribute('class', `uml-edge influence ${isConn ? 'connected' : ''} ${dimCls}`);
-        path.setAttribute('marker-end', 'url(#infArr)');
-        svg.appendChild(path);
+        svgParts.push(`<path d="${d}" class="uml-edge influence ${isConn ? 'connected' : ''} ${dimCls}" marker-end="url(#infArr)"/>`);
 
         if (isConn) {
           const lbl = `flag: ${inf.varName}`;
@@ -1171,21 +1314,18 @@
             tries++;
           }
           placedPills.push({ x: mx, y: py, hw, hh });
-          const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-          g.setAttribute('class', 'edge-pill connected');
-          g.innerHTML = `<title>${escHtml(inf.allVarsLabel || inf.varName)}</title><rect x="${mx - hw}" y="${py - 10}" width="${w}" height="20" style="stroke:#10b981;fill:#0f261e;"></rect><text x="${mx}" y="${py}" style="fill:#6ee7b7;">${escHtml(lbl)}</text>`;
-          pillNodes.push(g);
+          pillParts.push(`<g class="edge-pill connected"><title>${escHtml(inf.allVarsLabel || inf.varName)}</title><rect x="${mx - hw}" y="${py - 10}" width="${w}" height="20" style="stroke:#10b981;fill:#0f261e;"/><text x="${mx}" y="${py}" style="fill:#6ee7b7;">${escHtml(lbl)}</text></g>`);
         }
       });
     }
 
-    pillNodes.forEach((g) => svg.appendChild(g));
+    svg.innerHTML = svgParts.join('') + pillParts.join('');
   }
 
-  function onUmlNodeMouseDown(ev, id) {
+  function onUmlNodeMouseDown(ev, id, elOverride = null) {
     ev.stopPropagation();
     const p = state.project;
-    if (ev.target.classList.contains('uml-port')) {
+    if (ev.target && ev.target.classList && ev.target.classList.contains('uml-port')) {
       state.uml.linkMode = true;
       state.uml.linkSourceId = id;
       updateLinkBtn();
@@ -1222,8 +1362,17 @@
 
     state.uml.selection = p.scenes[id] ? { type: 'scene', id } : { type: 'ending', id };
     const pos = p.layout[id] || { x: 80, y: 80 };
-    state.uml.dragging = { id, startX: ev.clientX, startY: ev.clientY, origX: pos.x, origY: pos.y };
-    renderUml();
+    state.uml.dragging = {
+      id,
+      el: elOverride || findCanvasNodeEl(id),
+      infCache: null,
+      moved: false,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      origX: pos.x,
+      origY: pos.y,
+    };
+    renderUmlSelectionOnly();
   }
 
   function updateLinkBtn() {
@@ -1328,8 +1477,8 @@
     document.getElementById('edgeOptLabel').oninput = (e) => {
       if (!opt.text || !opt.text.length) opt.text = [{ default: true, value: '' }];
       opt.text[0].value = e.target.value;
-      saveLocal();
-      renderUmlCanvas();
+      scheduleSaveLocal();
+      patchEdgeLabelOnCanvas(sid, oi, e.target.value);
     };
 
     document.getElementById('btnEdgeAddAct').onclick = () => {
@@ -1390,7 +1539,7 @@
       trInp.oninput = (e) => {
         const val = e.target.value;
         if (val) rule.transition_text = val; else delete rule.transition_text;
-        saveLocal();
+        scheduleSaveLocal();
       };
       rCard.appendChild(trInp);
       rulesBox.appendChild(rCard);
@@ -1606,8 +1755,9 @@
       const val = e.target.value.trim();
       if (val) targetObj.sticker = val; else delete targetObj.sticker;
       mountStickerPreview(prevEl, capEl, val);
-      saveLocal();
-      renderUmlCanvas();
+      scheduleSaveLocal();
+      if (targetMeta && targetMeta.type === 'ending') patchEndingNodeOnCanvas(targetMeta.id);
+      else if (targetMeta && targetMeta.type === 'scene') patchSceneNodeOnCanvas(targetMeta.id);
     };
 
     mountStickerPreview(prevEl, capEl, targetObj.sticker || '');
@@ -1697,7 +1847,7 @@
       if (val) sc.image = val; else delete sc.image;
       const src = resolveMediaSrc(val);
       document.getElementById('scImgPrev').innerHTML = src ? `<img src="${escAttr(src)}" style="max-width:100%;max-height:130px;border-radius:8px;margin-top:4px;border:1px solid var(--border);" onerror="this.style.display='none'">` : '';
-      saveLocal();
+      scheduleSaveLocal();
     };
     document.getElementById('btnScSim').onclick = () => startSimulator(sid);
     document.getElementById('btnScDel').onclick = () => deleteSelectedUmlNode();
@@ -1710,7 +1860,11 @@
       const ta = document.createElement('textarea');
       ta.rows = 3;
       ta.value = t.value || '';
-      ta.oninput = (e) => { t.value = e.target.value; saveLocal(); renderUmlCanvas(); };
+      ta.oninput = (e) => {
+        t.value = e.target.value;
+        scheduleSaveLocal();
+        if (ti === 0) patchSceneNodeOnCanvas(sid);
+      };
       box.appendChild(ta);
       if (sc.text.length > 1) {
         const del = document.createElement('button');
@@ -1884,9 +2038,9 @@
       </div>
     `;
     document.getElementById('endIdInp').onchange = (e) => { end.ending_id = e.target.value.trim(); saveLocal(); renderUml(); };
-    document.getElementById('endTitleInp').oninput = (e) => { end.ending_title = e.target.value; saveLocal(); renderUmlCanvas(); renderUmlNav(); };
-    document.getElementById('endBodyInp').oninput = (e) => { end.ending = e.target.value; saveLocal(); renderUmlCanvas(); };
-    document.getElementById('endImgInp').oninput = (e) => { end.image = e.target.value.trim(); saveLocal(); };
+    document.getElementById('endTitleInp').oninput = (e) => { end.ending_title = e.target.value; scheduleSaveLocal(); patchEndingNodeOnCanvas(eid); };
+    document.getElementById('endBodyInp').oninput = (e) => { end.ending = e.target.value; scheduleSaveLocal(); patchEndingNodeOnCanvas(eid); };
+    document.getElementById('endImgInp').oninput = (e) => { end.image = e.target.value.trim(); scheduleSaveLocal(); };
     document.getElementById('endCountInp').onchange = (e) => { end.countable = e.target.checked; saveLocal(); };
     document.getElementById('endWinInp').onchange = (e) => { end.isVictory = e.target.checked; saveLocal(); renderUml(); };
     document.getElementById('btnEndDel').onclick = () => deleteSelectedUmlNode();
@@ -1916,9 +2070,9 @@
         <div id="chapsBox" style="display:flex;flex-direction:column;gap:8px;"></div>
       </div>
     `;
-    document.getElementById('metaId').oninput = (e) => { p.questId = e.target.value.trim(); saveLocal(); };
-    document.getElementById('metaName').oninput = (e) => { p.name = e.target.value; saveLocal(); };
-    document.getElementById('metaInitMsg').oninput = (e) => { p.initial_message = e.target.value; saveLocal(); };
+    document.getElementById('metaId').oninput = (e) => { p.questId = e.target.value.trim(); scheduleSaveLocal(); };
+    document.getElementById('metaName').oninput = (e) => { p.name = e.target.value; scheduleSaveLocal(); };
+    document.getElementById('metaInitMsg').oninput = (e) => { p.initial_message = e.target.value; scheduleSaveLocal(); };
 
     const varsBox = document.getElementById('varsBox');
     Object.entries(p.initial_state || {}).forEach(([k, v]) => {
@@ -1935,16 +2089,16 @@
         <button class="sm danger" type="button">&times;</button>
       `;
       const [kInp, tSel, vInp, dBtn] = row.children;
-      const sync = () => {
+      const sync = (debounce = false) => {
         const nk = kInp.value.trim();
         if (!nk) return;
         if (nk !== k) delete p.initial_state[k];
         if (tSel.value === 'bool') p.initial_state[nk] = vInp.value === 'true' || vInp.value === 'True';
         else if (tSel.value === 'num') p.initial_state[nk] = Number(vInp.value) || 0;
         else p.initial_state[nk] = vInp.value;
-        saveLocal();
+        if (debounce) scheduleSaveLocal(); else saveLocal();
       };
-      kInp.onchange = sync; tSel.onchange = sync; vInp.oninput = sync;
+      kInp.onchange = () => sync(false); tSel.onchange = () => sync(false); vInp.oninput = () => sync(true);
       dBtn.onclick = () => { delete p.initial_state[k]; saveLocal(); renderUmlInspector(); };
       varsBox.appendChild(row);
     });
@@ -1981,7 +2135,15 @@
       const sgsSlot = row.querySelector('[data-slot="sgs"]');
 
       startSel.value = ch.start_scene || ch.scenes[0] || '';
-      titleInp.oninput = () => { ch.title = titleInp.value; saveLocal(); renderUmlCanvas(); };
+      titleInp.oninput = () => {
+        ch.title = titleInp.value;
+        scheduleSaveLocal();
+        const chLayer = document.getElementById('umlChaptersLayer');
+        const hdrEl = chLayer && typeof chLayer.querySelector === 'function'
+          ? chLayer.querySelector(`.uml-chapter-hdr[data-chap-idx="${idx}"]`)
+          : null;
+        if (hdrEl) hdrEl.textContent = ch.title;
+      };
       idInp.onchange = () => {
         const oldId = ch.id;
         const newId = idInp.value.trim() || oldId;
@@ -2061,8 +2223,16 @@
 
     document.getElementById('sgTitleInp').oninput = (e) => {
       sg.title = e.target.value;
-      saveLocal();
-      renderUmlCanvas();
+      scheduleSaveLocal();
+      const inspTitle = document.getElementById('umlInspectorTitle');
+      if (inspTitle) inspTitle.textContent = `Subgroup: ${sg.title}`;
+      const chLayer = document.getElementById('umlChaptersLayer');
+      if (chLayer && typeof chLayer.querySelector === 'function') {
+        try {
+          const hdrEl = chLayer.querySelector(`.uml-subgroup-hdr[data-sg-id="${CSS.escape(sg.id)}"]`);
+          if (hdrEl) hdrEl.textContent = `${sg.title} (${(sg.scenes || []).length})`;
+        } catch (_e) {}
+      }
     };
     document.getElementById('sgToneSel').onchange = (e) => {
       if (e.target.value === '') delete sg.tone;
@@ -2152,7 +2322,7 @@
         const p = Number(e.target.value);
         body.querySelector('span').textContent = `${p}%`;
         rule.condition = `random.random() < ${(p / 100).toFixed(2)}`;
-        saveLocal();
+        scheduleSaveLocal();
       };
     } else if (mode === 'nocode') {
       const v = parsed.varName || varNames[0] || 'flag';
@@ -2168,11 +2338,14 @@
         <datalist id="${dlId}">${varNames.map((n) => `<option value="${escAttr(n)}">`).join('')}</datalist>
       `;
       const [vI, opS, valI] = body.querySelectorAll('input, select');
-      const upd = () => { rule.condition = buildConditionPython(vI.value, opS.value, valI.value); saveLocal(); };
-      vI.oninput = upd; opS.onchange = upd; valI.oninput = upd;
+      const upd = (debounce = false) => {
+        rule.condition = buildConditionPython(vI.value, opS.value, valI.value);
+        if (debounce) scheduleSaveLocal(); else saveLocal();
+      };
+      vI.oninput = () => upd(true); opS.onchange = () => upd(false); valI.oninput = () => upd(true);
     } else if (mode === 'python') {
       body.innerHTML = `<input class="mono" type="text" value="${escAttr(rule.condition || '')}" placeholder="state['key'] == True">`;
-      body.querySelector('input').oninput = (e) => { delete rule.default; rule.condition = e.target.value; saveLocal(); };
+      body.querySelector('input').oninput = (e) => { delete rule.default; rule.condition = e.target.value; scheduleSaveLocal(); };
     }
     return wrap;
   }
@@ -2189,7 +2362,7 @@
       row.className = 'row';
       if (isPy) {
         row.innerHTML = `<input class="mono col" type="text" value="${escAttr(act)}"><button class="sm" type="button">UI</button><button class="sm danger" type="button">&times;</button>`;
-        row.children[0].oninput = (e) => { actionsArr[idx] = e.target.value; saveLocal(); };
+        row.children[0].oninput = (e) => { actionsArr[idx] = e.target.value; scheduleSaveLocal(); };
         row.children[1].onclick = () => { state.uml.pythonModeKeys[key] = false; onRedraw(); };
         row.children[2].onclick = () => { actionsArr.splice(idx, 1); saveLocal(); onRedraw(); };
       } else {
@@ -2206,8 +2379,12 @@
           <button class="sm danger" type="button">&times;</button>
         `;
         const [vI, oS, valI, pyB, delB] = row.children;
-        const upd = () => { valI.disabled = oS.value === 'toggle'; actionsArr[idx] = buildActionPython(vI.value, oS.value, valI.value, state.project.initial_state); saveLocal(); };
-        vI.oninput = upd; oS.onchange = upd; valI.oninput = upd;
+        const upd = (debounce = false) => {
+          valI.disabled = oS.value === 'toggle';
+          actionsArr[idx] = buildActionPython(vI.value, oS.value, valI.value, state.project.initial_state);
+          if (debounce) scheduleSaveLocal(); else saveLocal();
+        };
+        vI.oninput = () => upd(true); oS.onchange = () => upd(false); valI.oninput = () => upd(true);
         pyB.onclick = () => { state.uml.pythonModeKeys[key] = true; onRedraw(); };
         delB.onclick = () => { actionsArr.splice(idx, 1); saveLocal(); onRedraw(); };
       }
@@ -2329,6 +2506,7 @@
 
   // ---------- Simulator ----------
   async function startSimulator(startScene = null) {
+    flushSaveLocal();
     document.getElementById('simDrawer').classList.add('open');
     const compiled = compileToEngineJson(state.project);
     try {
@@ -2467,6 +2645,7 @@
   }
 
   async function saveQuestToDisk() {
+    flushSaveLocal();
     const qid = state.project.questId || 'quest';
     const compiled = compileToEngineJson(state.project);
     const resp = await fetch(`/api/quest/${encodeURIComponent(qid)}`, {
@@ -2493,6 +2672,7 @@
   }
 
   async function validateCurrent() {
+    flushSaveLocal();
     const resp = await fetch('/api/validate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data: compileToEngineJson(state.project) }),
@@ -2515,6 +2695,7 @@
   }
 
   function exportUmlHtml() {
+    flushSaveLocal();
     const p = state.project;
     autoLayoutProject(p);
     const edges = getAllUmlEdges();
@@ -2630,6 +2811,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
   }
 
   function exportUmlSvg() {
+    flushSaveLocal();
     const p = state.project;
     autoLayoutProject(p);
     const edges = getAllUmlEdges();
@@ -2670,6 +2852,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
   }
 
   function exportUmlMermaid() {
+    flushSaveLocal();
     const p = state.project;
     const lines = ['flowchart LR'];
     const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_]/g, '_');
@@ -2689,6 +2872,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
   }
 
   function exportUmlPlantUml() {
+    flushSaveLocal();
     const p = state.project;
     const lines = ['@startuml', `title ${p.name || p.questId || 'Quest UML'}`];
     const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_]/g, '_');
@@ -2709,6 +2893,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
   }
 
   function exportStudioProject() {
+    flushSaveLocal();
     downloadTextFile(`${state.project.questId || 'quest'}.studio.json`, JSON.stringify({ studioFormat: 'tg-quest-studio', version: 2, project: state.project }, null, 2), 'application/json;charset=utf-8');
     setStatus('Studio project (.studio.json) exported.', 'ok');
   }
@@ -2791,6 +2976,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
 
     // Import / Export
     document.getElementById('btnExportJson').onclick = () => {
+      flushSaveLocal();
       downloadTextFile(`${state.project.questId || 'quest'}.json`, JSON.stringify(compileToEngineJson(state.project), null, 2), 'application/json;charset=utf-8');
       setStatus('Engine quest JSON exported.', 'ok');
     };
@@ -2827,7 +3013,7 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       renderUml();
     };
 
-    // UML Canvas Pan/Zoom/Drag
+    // UML Canvas Pan/Zoom/Drag & Delegated Graph Interactions
     const umlWrap = document.getElementById('umlCanvasWrap');
     umlWrap.addEventListener('scroll', () => {
       if (umlWrap.scrollTop) umlWrap.scrollTop = 0;
@@ -2841,31 +3027,157 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
     umlWrap.addEventListener('wheel', (ev) => {
       ev.preventDefault();
       state.uml.zoom = Math.max(0.35, Math.min(1.8, state.uml.zoom * (ev.deltaY < 0 ? 1.08 : 0.92)));
-      document.getElementById('umlViewport').style.transform = `translate(${state.uml.panX}px, ${state.uml.panY}px) scale(${state.uml.zoom})`;
+      scheduleViewportTransform();
     }, { passive: false });
+
+    const navListEl = document.getElementById('umlNavList');
+    if (navListEl && typeof navListEl.addEventListener === 'function') {
+      navListEl.addEventListener('click', (ev) => {
+        const item = closestMatch(ev.target, '[data-nav-id]');
+        const navId = item && item.getAttribute ? item.getAttribute('data-nav-id') : null;
+        if (navId) focusUmlNode(navId);
+      });
+    }
+
+    const chLayerEl = document.getElementById('umlChaptersLayer');
+    if (chLayerEl && typeof chLayerEl.addEventListener === 'function') {
+      chLayerEl.addEventListener('mousedown', (ev) => {
+        if (closestMatch(ev.target, '.uml-subgroup-hdr[data-sg-id], .uml-chapter-hdr[data-chap-idx]')) {
+          ev.stopPropagation();
+        }
+      });
+      chLayerEl.addEventListener('click', (ev) => {
+        const sgHdr = closestMatch(ev.target, '.uml-subgroup-hdr[data-sg-id]');
+        if (sgHdr) {
+          ev.stopPropagation();
+          state.uml.selection = { type: 'subgroup', id: sgHdr.getAttribute('data-sg-id') };
+          renderUmlSelectionOnly();
+          return;
+        }
+        const chHdr = closestMatch(ev.target, '.uml-chapter-hdr[data-chap-idx]');
+        if (chHdr) {
+          ev.stopPropagation();
+          state.uml.selection = { type: 'chapter', index: Number(chHdr.getAttribute('data-chap-idx')) };
+          renderUmlSelectionOnly();
+        }
+      });
+    }
+
+    const nodesLayerEl = document.getElementById('umlNodesLayer');
+    if (nodesLayerEl && typeof nodesLayerEl.addEventListener === 'function') {
+      nodesLayerEl.addEventListener('error', (ev) => {
+        if (ev.target && ev.target.classList && ev.target.classList.contains('sticker-node-thumb')) {
+          ev.target.style.display = 'none';
+        }
+      }, true);
+      nodesLayerEl.addEventListener('mousedown', (ev) => {
+        if (closestMatch(ev.target, '[data-inf-toggle], .uml-opt-chip')) {
+          ev.stopPropagation();
+          return;
+        }
+        const nodeEl = closestMatch(ev.target, '.uml-node[data-id]');
+        const nodeId = nodeEl && nodeEl.getAttribute ? nodeEl.getAttribute('data-id') : null;
+        if (nodeId) onUmlNodeMouseDown(ev, nodeId, nodeEl);
+      });
+      nodesLayerEl.addEventListener('click', (ev) => {
+        const infBtn = closestMatch(ev.target, '[data-inf-toggle]');
+        if (infBtn) {
+          ev.stopPropagation();
+          const sid = infBtn.getAttribute('data-inf-toggle');
+          const p = state.project;
+          p.hiddenInfluenceFrom = p.hiddenInfluenceFrom || {};
+          if (p.hiddenInfluenceFrom[sid]) delete p.hiddenInfluenceFrom[sid];
+          else p.hiddenInfluenceFrom[sid] = true;
+          saveLocal();
+          renderUmlSelectionOnly();
+          return;
+        }
+        const optChip = closestMatch(ev.target, '.uml-opt-chip[data-sid]');
+        if (optChip) {
+          ev.stopPropagation();
+          state.uml.selection = {
+            type: 'edge',
+            sceneId: optChip.getAttribute('data-sid'),
+            optIndex: Number(optChip.getAttribute('data-oi')),
+            ruleIndex: 0,
+          };
+          renderUmlSelectionOnly();
+        }
+      });
+    }
+
+    const umlSvgEl = document.getElementById('umlSvg');
+    if (umlSvgEl && typeof umlSvgEl.addEventListener === 'function') {
+      umlSvgEl.addEventListener('click', (ev) => {
+        const hit = closestMatch(ev.target, '[data-edge]');
+        const raw = hit && hit.getAttribute ? hit.getAttribute('data-edge') : null;
+        if (!raw) return;
+        const i2 = raw.lastIndexOf('|');
+        const i1 = i2 > 0 ? raw.lastIndexOf('|', i2 - 1) : -1;
+        if (i1 <= 0 || i2 <= i1) return;
+        ev.stopPropagation();
+        state.uml.selection = {
+          type: 'edge',
+          sceneId: raw.slice(0, i1),
+          optIndex: Number(raw.slice(i1 + 1, i2)),
+          ruleIndex: Number(raw.slice(i2 + 1)),
+        };
+        renderUmlSelectionOnly();
+      });
+    }
 
     window.addEventListener('mousemove', (ev) => {
       if (state.uml.dragging) {
-        const d = state.uml.dragging, pos = state.project.layout[d.id];
-        pos.x = Math.round(d.origX + (ev.clientX - d.startX) / state.uml.zoom);
-        pos.y = Math.round(d.origY + (ev.clientY - d.startY) / state.uml.zoom);
-        const el = document.querySelector(`#umlNodesLayer .uml-node[data-id="${CSS.escape(d.id)}"]`);
+        const d = state.uml.dragging;
+        const dx = ev.clientX - d.startX;
+        const dy = ev.clientY - d.startY;
+        if (!d.moved && Math.abs(dx) + Math.abs(dy) >= 2) d.moved = true;
+        if (!d.moved) return;
+        const pos = state.project.layout[d.id];
+        if (!pos) return;
+        pos.x = Math.round(d.origX + dx / state.uml.zoom);
+        pos.y = Math.round(d.origY + dy / state.uml.zoom);
+        const el = d.el || findCanvasNodeEl(d.id);
         if (el) { el.style.left = `${pos.x}px`; el.style.top = `${pos.y}px`; }
-        renderUmlEdges();
+        if (!d.infCache && state.uml.showInfluence) d.infCache = getFlagInfluenceEdges();
+        if (!dragRafId) {
+          dragRafId = scheduleRaf(() => {
+            dragRafId = 0;
+            const cur = state.uml.dragging;
+            renderUmlEdges(cur ? cur.infCache : null);
+          });
+        }
       } else if (state.uml.panning) {
         const pn = state.uml.panning;
-        state.uml.panX = pn.origX + (ev.clientX - pn.startX); state.uml.panY = pn.origY + (ev.clientY - pn.startY);
-        document.getElementById('umlViewport').style.transform = `translate(${state.uml.panX}px, ${state.uml.panY}px) scale(${state.uml.zoom})`;
+        state.uml.panX = pn.origX + (ev.clientX - pn.startX);
+        state.uml.panY = pn.origY + (ev.clientY - pn.startY);
+        scheduleViewportTransform();
       }
     });
 
     window.addEventListener('mouseup', () => {
-      if (state.uml.dragging) { state.uml.dragging = null; saveLocal(); renderUmlCanvas(); }
+      if (state.uml.dragging) {
+        const moved = state.uml.dragging.moved;
+        state.uml.dragging = null;
+        cancelRaf(dragRafId);
+        dragRafId = 0;
+        if (moved) {
+          saveLocal();
+          renderUmlCanvas();
+        }
+      }
       state.uml.panning = null;
     });
 
     // UML Toolbar & Nav
-    document.getElementById('umlSearch').oninput = (e) => { state.uml.search = e.target.value; renderUmlNav(); };
+    document.getElementById('umlSearch').oninput = (e) => {
+      state.uml.search = e.target.value;
+      if (navSearchTimer) clearTimeout(navSearchTimer);
+      navSearchTimer = setTimeout(() => {
+        navSearchTimer = null;
+        renderUmlNav();
+      }, 120);
+    };
     document.getElementById('btnUmlMeta').onclick = () => { state.uml.selection = { type: 'meta' }; renderUml(); };
     document.getElementById('btnInspectorMeta').onclick = () => { state.uml.selection = { type: 'meta' }; renderUml(); };
     document.getElementById('btnUmlAddScene').onclick = addSceneQuick;
