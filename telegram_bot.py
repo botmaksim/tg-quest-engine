@@ -178,7 +178,7 @@ def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
             bot.send_message(chat_id, f"[Sticker placeholder: {res.sticker}]")
 
     if res.auto_rolled_back_to_chapter and res.scene_view:
-        send_scene_view(chat_id, res.scene_view, show_chapter_splash=True)
+        send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
 
 
 def send_main_menu(chat_id: int, quest_id: str | None = None) -> None:

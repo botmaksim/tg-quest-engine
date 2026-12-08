@@ -408,7 +408,7 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertNotIn("Эта концовка уже была открыта", joined_sent)
             self.assertNotIn("Автооткат к началу главы", joined_sent)
             self.assertNotIn("Флаги:", joined_sent)
-            self.assertTrue(any("📖 <b>Глава 1: Утро в общаге</b>" == m[0] for m in sent_messages))
+            self.assertFalse(any("📖 <b>Глава 1: Утро в общаге</b>" == m[0] for m in sent_messages))
             self.assertTrue(any(m[2] and any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for b in m[2].buttons) for m in sent_messages))
 
             # Click "↩️ Вернуться к провалу" -> silent jump without leaking flags
