@@ -70,33 +70,34 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 /* UML Canvas Workspace */
 .canvas-wrap {
   flex: 1; position: relative; overflow: hidden; overflow: clip;
+  contain: layout style paint;
   background-color: var(--bg);
   background-image: radial-gradient(circle, #243040 1px, transparent 1px);
   background-size: 24px 24px;
 }
 .canvas-toolbar {
   position: absolute; top: 12px; left: 12px; z-index: 20;
-  display: flex; gap: 6px; flex-wrap: wrap; background: rgba(22, 29, 38, 0.94); backdrop-filter: blur(8px);
+  display: flex; gap: 6px; flex-wrap: wrap; background: rgba(22, 29, 38, 0.96);
   border: 1px solid var(--border); padding: 6px; border-radius: 10px;
 }
 .hotkey-hud {
   position: absolute; bottom: 12px; left: 12px; z-index: 20;
-  background: rgba(22, 29, 38, 0.9); border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(22, 29, 38, 0.94); border: 1px solid var(--border); border-radius: 8px;
   padding: 5px 10px; font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; pointer-events: none;
 }
-.canvas-viewport { position: absolute; inset: 0; transform-origin: 0 0; }
+.canvas-viewport { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
 .canvas-svg { position: absolute; inset: 0; width: 8000px; height: 8000px; pointer-events: none; overflow: visible; }
 
 /* SVG Interactive Edges */
 .uml-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.uml-edge { fill: none; stroke: #4b617d; stroke-width: 2; pointer-events: none; transition: stroke .12s; }
+.uml-edge { fill: none; stroke: #4b617d; stroke-width: 2; pointer-events: none; }
 .uml-edge.to-ending { stroke: #be3b57; stroke-dasharray: 5 4; }
 .uml-edge.to-victory { stroke: #10b981; }
-.uml-edge.selected { stroke: #60a5fa !important; stroke-width: 3.2; filter: drop-shadow(0 0 6px rgba(59,130,246,0.6)); }
+.uml-edge.selected { stroke: #60a5fa !important; stroke-width: 3.4; }
 .uml-edge.connected-out { stroke: #38bdf8 !important; stroke-width: 2.8; }
 .uml-edge.connected-in { stroke: #a78bfa !important; stroke-width: 2.8; }
 .uml-edge.influence { stroke: #10b981; stroke-width: 1.7; stroke-dasharray: 5 5; opacity: 0.48; }
-.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.6; stroke-dasharray: 6 4; opacity: 0.98; filter: drop-shadow(0 0 4px rgba(16,185,129,0.45)); }
+.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.7; stroke-dasharray: 6 4; opacity: 0.98; }
 .uml-edge.dimmed { opacity: 0.14; }
 .uml-edge.influence.dimmed { opacity: 0.22; }
 .edge-pill {
@@ -182,13 +183,13 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 /* UML Nodes */
 .uml-node {
   position: absolute; width: 245px; background: var(--surface); border: 1.5px solid var(--border);
-  border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.36); user-select: none; cursor: grab;
-  transition: opacity .12s, box-shadow .12s, border-color .12s;
+  border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.28); user-select: none; cursor: grab;
+  contain: layout style;
 }
-.uml-node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim), 0 10px 28px rgba(0,0,0,0.5); z-index: 6; }
-.uml-node.connected-out { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56,189,248,0.28), 0 10px 24px rgba(0,0,0,0.45); z-index: 5; }
-.uml-node.connected-in { border-color: #a78bfa; box-shadow: 0 0 0 2px rgba(167,139,250,0.28), 0 10px 24px rgba(0,0,0,0.45); z-index: 5; }
-.uml-node.connected-inf { border-color: #10b981; box-shadow: 0 0 0 2px rgba(16,185,129,0.25), 0 8px 20px rgba(0,0,0,0.4); z-index: 4; }
+.uml-node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim), 0 6px 16px rgba(0,0,0,0.45); z-index: 6; }
+.uml-node.connected-out { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56,189,248,0.26); z-index: 5; }
+.uml-node.connected-in { border-color: #a78bfa; box-shadow: 0 0 0 2px rgba(167,139,250,0.26); z-index: 5; }
+.uml-node.connected-inf { border-color: #10b981; box-shadow: 0 0 0 2px rgba(16,185,129,0.24); z-index: 4; }
 .uml-node.dimmed { opacity: 0.34; }
 .uml-node.dimmed:hover { opacity: 0.9; }
 .uml-node.type-scene { border-top: 3px solid var(--scene); }
