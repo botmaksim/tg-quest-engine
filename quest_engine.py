@@ -627,37 +627,12 @@ class QuestEngine:
         uid = str(user_id)
         clean = mode if mode in {"full", "endings_only", "none"} else "full"
         self.store.set_save_mode(uid, clean)
-        if clean == "none":
-            for k in [key for key in self._ephemeral_records if key[0] == uid]:
-                self._ephemeral_records.pop(k, None)
         return clean
 
     def _load_record(self, uid: str, quest_id: str) -> dict[str, Any] | None:
-        mode = self.get_save_mode(uid)
-        if mode == "none":
-            return self._ephemeral_records.get((uid, quest_id))
-        if mode == "endings_only":
-            if (uid, quest_id) in self._ephemeral_records:
-                return self._ephemeral_records[(uid, quest_id)]
-            db_rec = self.store.load_progress(uid, quest_id)
-            if not db_rec:
-                return None
-            rec = self._new_record(self.quests[quest_id], existing_endings=db_rec.get("unlocked_endings"))
-            self._ephemeral_records[(uid, quest_id)] = rec
-            return rec
         return self.store.load_progress(uid, quest_id)
 
     def _save_record(self, uid: str, quest_id: str, rec: dict[str, Any]) -> None:
-        mode = self.get_save_mode(uid)
-        if mode == "none":
-            self._ephemeral_records[(uid, quest_id)] = rec
-            return
-        if mode == "endings_only":
-            self._ephemeral_records[(uid, quest_id)] = rec
-            endings_only = self._new_record(self.quests[quest_id], existing_endings=rec.get("unlocked_endings"))
-            self.store.save_progress(uid, quest_id, endings_only)
-            return
-        self._ephemeral_records.pop((uid, quest_id), None)
         self.store.save_progress(uid, quest_id, rec)
 
     def get_active_quest_id(self, user_id: str | int) -> str | None:

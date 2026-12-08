@@ -34,22 +34,42 @@ engine = QuestEngine(
 
 RETURN_TO_FAIL_LABEL = "↩️ Return to fail spot"
 ENDINGS_PER_PAGE = 8
-RECENT_MESSAGES: dict[int, list[int]] = {}
+SCENE_MSG_IDS: dict[int, list[int]] = {}
+ENDING_MSG_IDS: dict[int, list[int]] = {}
 
 
-def _track_msg_id(chat_id: int, message_id: int | None) -> None:
+def _track_msg_id(chat_id: int, message_id: int | None, kind: str = "scene") -> None:
     if not message_id:
         return
-    bucket = RECENT_MESSAGES.setdefault(chat_id, [])
+    store = ENDING_MSG_IDS if kind == "ending" else SCENE_MSG_IDS
+    bucket = store.setdefault(chat_id, [])
     if message_id not in bucket:
         bucket.append(message_id)
-        if len(bucket) > 100:
-            del bucket[: len(bucket) - 100]
+        if len(bucket) > 150:
+            del bucket[: len(bucket) - 150]
 
 
 def _track_incoming(message) -> None:
     if message and getattr(message, "chat", None):
-        _track_msg_id(message.chat.id, getattr(message, "message_id", None))
+        _track_msg_id(message.chat.id, getattr(message, "message_id", None), kind="scene")
+
+
+def _cleanup_chat_before_turn(chat_id: int, include_endings: bool = False) -> None:
+    mode = engine.get_save_mode(chat_id)
+    if mode == "full" and not include_endings:
+        return
+    if mode in {"endings_only", "none"}:
+        for mid in SCENE_MSG_IDS.pop(chat_id, []):
+            try:
+                bot.delete_message(chat_id, mid)
+            except Exception:
+                pass
+    if mode == "none" or include_endings:
+        for mid in ENDING_MSG_IDS.pop(chat_id, []):
+            try:
+                bot.delete_message(chat_id, mid)
+            except Exception:
+                pass
 
 
 def _hide_reply_keyboard(chat_id: int) -> None:
@@ -111,12 +131,12 @@ def _safe_answer(call_id: str, text: str | None = None) -> None:
         print(f"Failed to answer callback query: {exc}")
 
 
-def _send_html(chat_id: int, text: str, reply_markup=None) -> None:
+def _send_html(chat_id: int, text: str, reply_markup=None, track_kind: str = "scene") -> None:
     try:
         sent = bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode="HTML")
     except TypeError:
         sent = bot.send_message(chat_id, text, reply_markup=reply_markup)
-    _track_msg_id(chat_id, getattr(sent, "message_id", None))
+    _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
 
 
 def _edit_html(chat_id: int, message_id: int, text: str, reply_markup=None) -> None:
@@ -126,10 +146,10 @@ def _edit_html(chat_id: int, message_id: int, text: str, reply_markup=None) -> N
         bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=reply_markup)
 
 
-def _send_chunked(chat_id: int, text: str, reply_markup=None) -> None:
+def _send_chunked(chat_id: int, text: str, reply_markup=None, track_kind: str = "scene") -> None:
     limit = 3900
     if len(text) <= limit:
-        _send_html(chat_id, text, reply_markup=reply_markup)
+        _send_html(chat_id, text, reply_markup=reply_markup, track_kind=track_kind)
         return
     chunks: list[str] = []
     current = ""
@@ -143,7 +163,7 @@ def _send_chunked(chat_id: int, text: str, reply_markup=None) -> None:
         chunks.append(current)
     for idx, chunk in enumerate(chunks):
         markup = reply_markup if idx == len(chunks) - 1 else None
-        _send_html(chat_id, chunk, reply_markup=markup)
+        _send_html(chat_id, chunk, reply_markup=markup, track_kind=track_kind)
 
 
 def _clear_markup(chat_id: int, message_id: int | None) -> None:
@@ -175,7 +195,7 @@ def _build_scene_reply_keyboard(view: SceneView) -> ReplyKeyboardMarkup:
     return kb
 
 
-def _send_image(chat_id: int, image_ref: str | None) -> None:
+def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene") -> None:
     ref = str(image_ref or "").strip()
     if not ref:
         return
@@ -195,7 +215,7 @@ def _send_image(chat_id: int, image_ref: str | None) -> None:
             else:
                 # Treat as Telegram file_id
                 sent = bot.send_photo(chat_id, ref)
-        _track_msg_id(chat_id, getattr(sent, "message_id", None))
+        _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
     except Exception as exc:
         print(f"Failed to send image '{ref}': {exc}")
 
@@ -232,16 +252,16 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
 
 def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
     if getattr(res, "image", None):
-        _send_image(chat_id, res.image)
+        _send_image(chat_id, res.image, track_kind="ending")
 
-    _send_chunked(chat_id, f"💀 {_esc(res.ending_text)}")
+    _send_chunked(chat_id, f"💀 {_esc(res.ending_text)}", track_kind="ending")
 
     if res.sticker:
         try:
             sent_st = bot.send_sticker(chat_id, res.sticker)
-            _track_msg_id(chat_id, getattr(sent_st, "message_id", None))
+            _track_msg_id(chat_id, getattr(sent_st, "message_id", None), kind="ending")
         except telebot.apihelper.ApiTelegramException:
-            _send_html(chat_id, f"[Sticker placeholder: {_esc(res.sticker)}]")
+            _send_html(chat_id, f"[Sticker placeholder: {_esc(res.sticker)}]", track_kind="ending")
 
     if res.auto_rolled_back_to_chapter and res.scene_view:
         send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
@@ -261,7 +281,6 @@ def send_main_menu(chat_id: int, quest_id: str | None = None, edit_message_id: i
         InlineKeyboardButton("📖 Chapters", callback_data="rb|ch_menu"),
         InlineKeyboardButton("🏆 Endings", callback_data="end_menu"),
         InlineKeyboardButton("⚙️ Settings", callback_data="show|settings"),
-        InlineKeyboardButton("🧹 Clear chat", callback_data="clear_chat"),
         InlineKeyboardButton("🔄 Restart", callback_data="restart"),
     )
     if len(engine.quests) > 1:
@@ -282,25 +301,24 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
         _hide_reply_keyboard(chat_id)
     mode = engine.get_save_mode(chat_id)
     modes = [
-        ("full", "💾 Save everything"),
-        ("endings_only", "🏆 Save endings only"),
-        ("none", "🚫 Save nothing"),
+        ("full", "💬 Keep full chat history"),
+        ("endings_only", "🏆 Keep endings + current scene"),
+        ("none", "🧹 Clean chat (delete old & endings)"),
     ]
     markup = InlineKeyboardMarkup(row_width=1)
     for key, label in modes:
         prefix = "• " if mode == key else ""
         markup.add(InlineKeyboardButton(f"{prefix}{label}", callback_data=f"set_save|{key}"))
     markup.add(
-        InlineKeyboardButton("🧹 Clear chat", callback_data="clear_chat"),
         InlineKeyboardButton("↩️ Menu", callback_data="show|menu"),
         InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
     )
     desc = {
-        "full": "Saves all progress, flags, chapters, and endings.",
-        "endings_only": "Saves unlocked endings only; runs start fresh.",
-        "none": "Nothing is saved after restart.",
+        "full": "All scene messages, choices, and endings stay in chat.",
+        "endings_only": "Deletes previous scene/choice messages on each step; keeps unlocked endings in chat.",
+        "none": "Deletes previous messages and clears endings on the next choice or restart.",
     }.get(mode, "")
-    body = f"⚙️ <b>Settings</b>\n\nSave mode: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}"
+    body = f"⚙️ <b>Settings</b>\n\nChat history mode: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}"
     if edit_message_id:
         try:
             _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
@@ -308,22 +326,6 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
         except telebot.apihelper.ApiTelegramException:
             pass
     _send_html(chat_id, body, reply_markup=markup)
-
-
-def clear_chat_history(chat_id: int) -> None:
-    mids = list(RECENT_MESSAGES.pop(chat_id, []))
-    for mid in mids:
-        try:
-            bot.delete_message(chat_id, mid)
-        except Exception:
-            pass
-    _hide_reply_keyboard(chat_id)
-    markup = InlineKeyboardMarkup(row_width=1)
-    markup.add(
-        InlineKeyboardButton("📋 Menu", callback_data="show|menu"),
-        InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
-    )
-    _send_html(chat_id, "🧹 Chat cleared.", reply_markup=markup)
 
 
 def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_id: int | None = None) -> None:
@@ -515,6 +517,8 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
     if not res.valid:
         return
 
+    _cleanup_chat_before_turn(chat_id)
+
     for note in res.messages:
         _send_html(chat_id, _esc(note))
 
@@ -559,12 +563,6 @@ def cmd_settings(message):
     send_settings_menu(message.chat.id)
 
 
-@bot.message_handler(commands=["clear"])
-def cmd_clear(message):
-    _track_incoming(message)
-    clear_chat_history(message.chat.id)
-
-
 @bot.message_handler(commands=["choose"])
 def cmd_choose(message):
     _track_incoming(message)
@@ -607,7 +605,7 @@ def cmd_endings(message):
         or call.data.startswith("end_ch|")
         or call.data.startswith("end_view|")
         or call.data.startswith("set_save|")
-        or call.data in {"restart", "resume_quest", "show|choose", "show|menu", "show|settings", "clear_chat", "end_menu"}
+        or call.data in {"restart", "resume_quest", "show|choose", "show|menu", "show|settings", "end_menu"}
     )
 )
 def handle_callback(call):
@@ -692,11 +690,6 @@ def handle_callback(call):
         send_settings_menu(chat_id, edit_message_id=msg_id)
         return
 
-    if data == "clear_chat":
-        _safe_answer(call.id)
-        clear_chat_history(chat_id)
-        return
-
     if data == "show|choose":
         _safe_answer(call.id)
         _clear_markup(chat_id, msg_id)
@@ -720,6 +713,7 @@ def handle_callback(call):
     if data == "restart":
         _safe_answer(call.id)
         _clear_markup(chat_id, msg_id)
+        _cleanup_chat_before_turn(chat_id, include_endings=(engine.get_save_mode(chat_id) == "none"))
         qid = _ensure_active_quest(chat_id)
         if qid:
             qdef = engine.quests[qid]
@@ -791,6 +785,7 @@ def handle_text_choice(message):
         return
 
     if incoming == _norm(RETURN_TO_FAIL_LABEL) or incoming == "Return to fail spot":
+        _cleanup_chat_before_turn(chat_id)
         res = engine.rollback_to_fail(chat_id, qid)
         if res.success:
             send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
@@ -830,7 +825,6 @@ if __name__ == "__main__":
             BotCommand("/continue", "Continue"),
             BotCommand("/choose", "Choose quest"),
             BotCommand("/settings", "Settings"),
-            BotCommand("/clear", "Clear chat"),
         ]
     )
     print("Engine is running and ready...")
