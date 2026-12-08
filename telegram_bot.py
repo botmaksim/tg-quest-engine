@@ -34,6 +34,39 @@ engine = QuestEngine(
 
 RETURN_TO_FAIL_LABEL = "↩️ Return to fail spot"
 ENDINGS_PER_PAGE = 8
+RECENT_MESSAGES: dict[int, list[int]] = {}
+
+
+def _track_msg_id(chat_id: int, message_id: int | None) -> None:
+    if not message_id:
+        return
+    bucket = RECENT_MESSAGES.setdefault(chat_id, [])
+    if message_id not in bucket:
+        bucket.append(message_id)
+        if len(bucket) > 100:
+            del bucket[: len(bucket) - 100]
+
+
+def _track_incoming(message) -> None:
+    if message and getattr(message, "chat", None):
+        _track_msg_id(message.chat.id, getattr(message, "message_id", None))
+
+
+def _hide_reply_keyboard(chat_id: int) -> None:
+    try:
+        tmp = bot.send_message(chat_id, "⏳", reply_markup=ReplyKeyboardRemove())
+        if tmp and getattr(tmp, "message_id", None):
+            try:
+                bot.delete_message(chat_id, tmp.message_id)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _short_btn(text: str, limit: int = 34) -> str:
+    clean = _norm(text)
+    return clean if len(clean) <= limit else clean[: limit - 1] + "…"
 
 print(f"Quests loaded: {len(engine.quests)}")
 for qid, qdef in engine.quests.items():
@@ -80,9 +113,10 @@ def _safe_answer(call_id: str, text: str | None = None) -> None:
 
 def _send_html(chat_id: int, text: str, reply_markup=None) -> None:
     try:
-        bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode="HTML")
+        sent = bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode="HTML")
     except TypeError:
-        bot.send_message(chat_id, text, reply_markup=reply_markup)
+        sent = bot.send_message(chat_id, text, reply_markup=reply_markup)
+    _track_msg_id(chat_id, getattr(sent, "message_id", None))
 
 
 def _edit_html(chat_id: int, message_id: int, text: str, reply_markup=None) -> None:
@@ -173,15 +207,18 @@ def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
 
     if res.sticker:
         try:
-            bot.send_sticker(chat_id, res.sticker)
+            sent_st = bot.send_sticker(chat_id, res.sticker)
+            _track_msg_id(chat_id, getattr(sent_st, "message_id", None))
         except telebot.apihelper.ApiTelegramException:
-            bot.send_message(chat_id, f"[Sticker placeholder: {res.sticker}]")
+            _send_html(chat_id, f"[Sticker placeholder: {_esc(res.sticker)}]")
 
     if res.auto_rolled_back_to_chapter and res.scene_view:
         send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
 
 
-def send_main_menu(chat_id: int, quest_id: str | None = None) -> None:
+def send_main_menu(chat_id: int, quest_id: str | None = None, edit_message_id: int | None = None) -> None:
+    if not edit_message_id:
+        _hide_reply_keyboard(chat_id)
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
         send_quest_picker(chat_id)
@@ -189,18 +226,78 @@ def send_main_menu(chat_id: int, quest_id: str | None = None) -> None:
     qdef = engine.quests[qid]
     markup = InlineKeyboardMarkup(row_width=1)
     markup.add(
-        InlineKeyboardButton("Continue", callback_data="resume_quest"),
+        InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
         InlineKeyboardButton("📖 Chapters", callback_data="rb|ch_menu"),
-        InlineKeyboardButton("🏆 Endings", callback_data="end_page|0"),
+        InlineKeyboardButton("🏆 Endings", callback_data="end_menu"),
+        InlineKeyboardButton("⚙️ Settings", callback_data="show|settings"),
+        InlineKeyboardButton("🧹 Clear chat", callback_data="clear_chat"),
         InlineKeyboardButton("🔄 Restart", callback_data="restart"),
     )
     if len(engine.quests) > 1:
         markup.add(InlineKeyboardButton("Switch quest", callback_data="show|choose"))
 
-    _send_html(chat_id, f"🎭 <b>{_esc(qdef.title)}</b>", reply_markup=markup)
+    body = f"🎭 <b>{_esc(qdef.title)}</b>"
+    if edit_message_id:
+        try:
+            _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
+            return
+        except telebot.apihelper.ApiTelegramException:
+            pass
+    _send_html(chat_id, body, reply_markup=markup)
+
+
+def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None:
+    if not edit_message_id:
+        _hide_reply_keyboard(chat_id)
+    mode = engine.get_save_mode(chat_id)
+    modes = [
+        ("full", "💾 Save everything"),
+        ("endings_only", "🏆 Save endings only"),
+        ("none", "🚫 Save nothing"),
+    ]
+    markup = InlineKeyboardMarkup(row_width=1)
+    for key, label in modes:
+        prefix = "• " if mode == key else ""
+        markup.add(InlineKeyboardButton(f"{prefix}{label}", callback_data=f"set_save|{key}"))
+    markup.add(
+        InlineKeyboardButton("🧹 Clear chat", callback_data="clear_chat"),
+        InlineKeyboardButton("↩️ Menu", callback_data="show|menu"),
+        InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
+    )
+    desc = {
+        "full": "Saves all progress, flags, chapters, and endings.",
+        "endings_only": "Saves unlocked endings only; runs start fresh.",
+        "none": "Nothing is saved after restart.",
+    }.get(mode, "")
+    body = f"⚙️ <b>Settings</b>\n\nSave mode: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}"
+    if edit_message_id:
+        try:
+            _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
+            return
+        except telebot.apihelper.ApiTelegramException:
+            pass
+    _send_html(chat_id, body, reply_markup=markup)
+
+
+def clear_chat_history(chat_id: int) -> None:
+    mids = list(RECENT_MESSAGES.pop(chat_id, []))
+    for mid in mids:
+        try:
+            bot.delete_message(chat_id, mid)
+        except Exception:
+            pass
+    _hide_reply_keyboard(chat_id)
+    markup = InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        InlineKeyboardButton("📋 Menu", callback_data="show|menu"),
+        InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
+    )
+    _send_html(chat_id, "🧹 Chat cleared.", reply_markup=markup)
 
 
 def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_id: int | None = None) -> None:
+    if not edit_message_id:
+        _hide_reply_keyboard(chat_id)
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
         _send_html(chat_id, "Please select a quest first via /choose or /start.")
@@ -219,6 +316,7 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
             markup.add(InlineKeyboardButton(label, callback_data=f"rb|ch|{ch['id']}"))
         else:
             lines.append(f"🔒 {_esc(ch['title'])}")
+    markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
 
     text = "\n".join(lines).strip()
     if edit_message_id:
@@ -233,9 +331,12 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
 def send_endings_summary(
     chat_id: int,
     quest_id: str | None = None,
+    chapter_id: str | None = None,
     page: int = 0,
     edit_message_id: int | None = None,
 ) -> None:
+    if not edit_message_id:
+        _hide_reply_keyboard(chat_id)
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
         _send_html(chat_id, "Please select a quest first via /choose or /start.")
@@ -246,38 +347,93 @@ def send_endings_summary(
         _send_html(chat_id, "Endings data is unavailable.")
         return
 
-    items = info["unlocked_items"]
     header = f"🏆 <b>Endings: {info['unlocked_count']}/{info['total_endings']}</b>"
-    if not items:
-        text = f"{header}\n\nNo endings unlocked yet."
+    chapters = info.get("chapters") or []
+
+    # Chapter selector view when multiple chapters exist and no chapter filter is selected
+    if chapter_id is None and len(chapters) > 1:
+        markup = InlineKeyboardMarkup(row_width=1)
+        for ch in chapters:
+            markup.add(
+                InlineKeyboardButton(
+                    _short_btn(f"📖 {ch['title']} ({ch['unlocked_count']}/{ch['total_count']})", 40),
+                    callback_data=f"end_ch|{ch['id']}|0",
+                )
+            )
+        if info["unlocked_items"]:
+            markup.add(InlineKeyboardButton("🏆 All unlocked", callback_data="end_ch|all|0"))
+        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        body = f"{header}\n\nChoose a chapter:"
         if edit_message_id:
             try:
-                _edit_html(chat_id, edit_message_id, text)
+                _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
                 return
             except telebot.apihelper.ApiTelegramException:
                 pass
-        _send_html(chat_id, text)
+        _send_html(chat_id, body, reply_markup=markup)
+        return
+
+    ch_title = ""
+    if chapter_id and chapter_id != "all":
+        ch_match = next((c for c in chapters if c["id"] == chapter_id), None)
+        items = ch_match["unlocked_items"] if ch_match else []
+        ch_title = ch_match["title"] if ch_match else chapter_id
+    else:
+        chapter_id = "all"
+        items = info["unlocked_items"]
+
+    if not items:
+        markup = InlineKeyboardMarkup(row_width=1)
+        if len(chapters) > 1:
+            markup.add(InlineKeyboardButton("↩️ Chapters", callback_data="end_menu"))
+        markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+        sub = f"📖 <b>{_esc(ch_title)}</b>\n\n" if ch_title else ""
+        text = f"{header}\n{sub}No endings unlocked here yet."
+        if edit_message_id:
+            try:
+                _edit_html(chat_id, edit_message_id, text, reply_markup=markup)
+                return
+            except telebot.apihelper.ApiTelegramException:
+                pass
+        _send_html(chat_id, text, reply_markup=markup)
         return
 
     total_pages = max(1, (len(items) + ENDINGS_PER_PAGE - 1) // ENDINGS_PER_PAGE)
     page = max(0, min(page, total_pages - 1))
-    slice_items = items[page * ENDINGS_PER_PAGE : (page + 1) * ENDINGS_PER_PAGE]
+    start_idx = page * ENDINGS_PER_PAGE
+    slice_items = items[start_idx : start_idx + ENDINGS_PER_PAGE]
+
+    lines = [header]
+    if ch_title:
+        lines.append(f"📖 <b>{_esc(ch_title)}</b>")
+    lines.append("")
 
     markup = InlineKeyboardMarkup(row_width=1)
-    for item in slice_items:
+    for offset, item in enumerate(slice_items, start=1):
+        num = start_idx + offset
         prefix = "🏆 " if item.get("is_victory") else ""
-        markup.add(InlineKeyboardButton(f"{prefix}{item['title']}", callback_data=f"end_view|{item['id']}|{page}"))
+        lines.append(f"{num}. {prefix}{_esc(item['title'])}")
+        markup.add(
+            InlineKeyboardButton(
+                _short_btn(f"{num}. {prefix}{item['title']}", 36),
+                callback_data=f"end_view|{item['id']}|{chapter_id}|{page}",
+            )
+        )
 
     if total_pages > 1:
         nav: list[InlineKeyboardButton] = []
         if page > 0:
-            nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"end_page|{page - 1}"))
+            nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"end_ch|{chapter_id}|{page - 1}"))
         if page + 1 < total_pages:
-            nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"end_page|{page + 1}"))
+            nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"end_ch|{chapter_id}|{page + 1}"))
         if nav:
             markup.row(*nav)
 
-    body = f"{header}\n\nTap an unlocked ending to read it:"
+    if len(chapters) > 1:
+        markup.add(InlineKeyboardButton("↩️ Chapters", callback_data="end_menu"))
+    markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
+
+    body = "\n".join(lines)
     if edit_message_id:
         try:
             _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
@@ -288,9 +444,11 @@ def send_endings_summary(
 
 
 def send_quest_picker(chat_id: int) -> None:
+    _hide_reply_keyboard(chat_id)
     markup = InlineKeyboardMarkup(row_width=1)
     for q_id, q_def in engine.quests.items():
         markup.add(InlineKeyboardButton(q_def.title, callback_data=f"start_quest|{q_id}"))
+    markup.add(InlineKeyboardButton("⚙️ Settings", callback_data="show|settings"))
     _send_html(chat_id, "🎭 <b>Choose a quest</b>", reply_markup=markup)
 
 
@@ -344,6 +502,7 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
 
 @bot.message_handler(commands=["start"])
 def cmd_start(message):
+    _track_incoming(message)
     chat_id = message.chat.id
     if not engine.quests:
         _send_html(chat_id, "No quests loaded.")
@@ -356,11 +515,13 @@ def cmd_start(message):
 
 @bot.message_handler(commands=["menu"])
 def cmd_menu(message):
+    _track_incoming(message)
     send_main_menu(message.chat.id)
 
 
 @bot.message_handler(commands=["choose"])
 def cmd_choose(message):
+    _track_incoming(message)
     chat_id = message.chat.id
     if not engine.quests:
         _send_html(chat_id, "No quests loaded.")
@@ -370,6 +531,7 @@ def cmd_choose(message):
 
 @bot.message_handler(commands=["continue"])
 def cmd_continue(message):
+    _track_incoming(message)
     chat_id = message.chat.id
     qid = _ensure_active_quest(chat_id)
     if not qid:
@@ -380,12 +542,14 @@ def cmd_continue(message):
 
 @bot.message_handler(commands=["chapters"])
 def cmd_chapters(message):
+    _track_incoming(message)
     send_chapters_menu(message.chat.id)
 
 
 @bot.message_handler(commands=["endings"])
 def cmd_endings(message):
-    send_endings_summary(message.chat.id, page=0)
+    _track_incoming(message)
+    send_endings_summary(message.chat.id, chapter_id=None, page=0)
 
 
 @bot.callback_query_handler(
@@ -394,8 +558,10 @@ def cmd_endings(message):
         or call.data.startswith("opt|")
         or call.data.startswith("rb|")
         or call.data.startswith("end_page|")
+        or call.data.startswith("end_ch|")
         or call.data.startswith("end_view|")
-        or call.data in {"restart", "resume_quest", "show|choose"}
+        or call.data.startswith("set_save|")
+        or call.data in {"restart", "resume_quest", "show|choose", "show|menu", "show|settings", "clear_chat", "end_menu"}
     )
 )
 def handle_callback(call):
@@ -403,27 +569,55 @@ def handle_callback(call):
     msg_id = call.message.message_id
     data = call.data
 
+    if data == "end_menu":
+        _safe_answer(call.id)
+        send_endings_summary(chat_id, chapter_id=None, page=0, edit_message_id=msg_id)
+        return
+
+    if data.startswith("end_ch|"):
+        _safe_answer(call.id)
+        parts = data.split("|")
+        ch_id = parts[1] if len(parts) > 1 else "all"
+        page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+        send_endings_summary(chat_id, chapter_id=ch_id, page=page, edit_message_id=msg_id)
+        return
+
     if data.startswith("end_page|"):
         _safe_answer(call.id)
         try:
             page = int(data.split("|", 1)[1])
         except ValueError:
             page = 0
-        send_endings_summary(chat_id, page=page, edit_message_id=msg_id)
+        send_endings_summary(chat_id, chapter_id="all", page=page, edit_message_id=msg_id)
         return
 
     if data.startswith("end_view|"):
         _safe_answer(call.id)
         parts = data.split("|")
         eid = parts[1] if len(parts) > 1 else ""
-        page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+        if len(parts) >= 4:
+            ch_id = parts[2]
+            page = int(parts[3]) if parts[3].isdigit() else 0
+            back_cb = f"end_ch|{ch_id}|{page}"
+        else:
+            page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            back_cb = f"end_page|{page}"
         qid = _ensure_active_quest(chat_id)
         detail = engine.get_ending_detail(chat_id, eid, qid) if qid else None
         if not detail:
             return
         body = f"🏆 <b>{_esc(detail['title'])}</b>\n\n{_esc(detail['text'])}" if detail.get("text") else f"🏆 <b>{_esc(detail['title'])}</b>"
         markup = InlineKeyboardMarkup(row_width=1)
-        markup.add(InlineKeyboardButton("↩️ Back to endings", callback_data=f"end_page|{page}"))
+        markup.add(
+            InlineKeyboardButton("↩️ Back to endings", callback_data=back_cb),
+            InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
+        )
+        if detail.get("sticker"):
+            try:
+                sent_st = bot.send_sticker(chat_id, detail["sticker"])
+                _track_msg_id(chat_id, getattr(sent_st, "message_id", None))
+            except telebot.apihelper.ApiTelegramException:
+                pass
         if len(body) <= 3900:
             try:
                 _edit_html(chat_id, msg_id, body, reply_markup=markup)
@@ -431,6 +625,28 @@ def handle_callback(call):
             except telebot.apihelper.ApiTelegramException:
                 pass
         _send_chunked(chat_id, body, reply_markup=markup)
+        return
+
+    if data == "show|menu":
+        _safe_answer(call.id)
+        send_main_menu(chat_id, edit_message_id=msg_id)
+        return
+
+    if data == "show|settings":
+        _safe_answer(call.id)
+        send_settings_menu(chat_id, edit_message_id=msg_id)
+        return
+
+    if data.startswith("set_save|"):
+        _safe_answer(call.id)
+        mode = data.split("|", 1)[1]
+        engine.set_save_mode(chat_id, mode)
+        send_settings_menu(chat_id, edit_message_id=msg_id)
+        return
+
+    if data == "clear_chat":
+        _safe_answer(call.id)
+        clear_chat_history(chat_id)
         return
 
     if data == "show|choose":
@@ -516,6 +732,7 @@ def handle_callback(call):
 
 @bot.message_handler(content_types=["text"])
 def handle_text_choice(message):
+    _track_incoming(message)
     chat_id = message.chat.id
     incoming = _norm(message.text)
     if not incoming or incoming.startswith("/"):
