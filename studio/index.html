@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quest Studio — Архитектор и Logic Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">
+        <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M6.5 10v2.5h5.5m5.5-2.5v2.5H12v1.5"/></svg>
+      </div>
+      <span>Quest Studio</span>
+    </div>
+
+    <div class="mode-tabs" role="tablist">
+      <button id="tabArchitect" class="mode-tab active" type="button">
+        <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 10.5 15m5-7.5L13.5 15"/></svg>
+        1. Архитектор (UML / Наброски)
+      </button>
+      <button id="tabLogic" class="mode-tab" type="button">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/><path d="m16 15 2 2 4-4"/></svg>
+        2. Logic Studio (JSON-компилятор)
+      </button>
+    </div>
+
+    <div class="topbar-actions">
+      <select id="questSelect" style="width: 195px;" title="Загрузить квест из quests/">
+        <option value="">Загрузка...</option>
+      </select>
+      <button id="btnLoadQuest" type="button" title="Открыть выбранный квест">Открыть</button>
+      <button id="btnSaveDisk" class="success" type="button" title="Сохранить в quests/*.json">Сохранить в quests/</button>
+      <div class="v-sep"></div>
+      <button id="btnValidate" type="button">Проверить</button>
+      <button id="btnRunSim" class="primary" type="button">Тест в движке</button>
+      <div class="v-sep"></div>
+      <button id="btnImportJson" type="button">Импорт</button>
+      <button id="btnExportJson" type="button">Экспорт JSON</button>
+      <input id="fileImportInput" type="file" accept=".json" style="display:none">
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- TOOL 1: ARCHITECT (UML & HUMAN SKETCHING) -->
+    <section id="paneArchitect" class="view-pane active">
+      <aside class="arch-sidebar">
+        <div class="card-hdr">
+          <span>Инспектор наброска</span>
+          <button id="btnSyncToLogic" class="primary sm" type="button" title="Перенести узлы и связи в Logic Studio">В Logic Studio &rarr;</button>
+        </div>
+        <button id="btnSyncFromLogic" class="sm" type="button" title="Обновить граф из Logic Studio">&larr; Обновить из Logic Studio</button>
+        <div id="archInspector" class="subcard">
+          <div style="color:var(--muted)">Выделите узел на холсте или создайте новый блок сцены / концовки.</div>
+        </div>
+
+        <div class="card-hdr" style="margin-top:4px;">
+          <span>Главы</span>
+          <button id="btnArchAddChapter" class="sm" type="button">+ Глава</button>
+        </div>
+        <div id="archChaptersList" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </aside>
+
+      <div id="archCanvasWrap" class="arch-canvas-wrap">
+        <div class="arch-toolbar">
+          <button id="btnArchAddScene" class="sm" type="button">+ Сцена</button>
+          <button id="btnArchAddEnding" class="sm danger" type="button">+ Концовка / Фейл</button>
+          <button id="btnArchLinkMode" class="sm" type="button">Режим связи: Выкл</button>
+          <button id="btnArchAutoLayout" class="sm" type="button">Авто-раскладка</button>
+          <button id="btnArchCenter" class="sm" type="button">Центр</button>
+        </div>
+        <div id="archViewport" class="arch-viewport">
+          <div id="archChaptersLayer"></div>
+          <svg id="archSvg" class="arch-svg"></svg>
+          <div id="archNodesLayer"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOOL 2: LOGIC STUDIO (NO-CODE + PYTHON + JSON COMPILER) -->
+    <section id="paneLogic" class="view-pane">
+      <aside class="logic-nav">
+        <div class="logic-nav-head">
+          <input id="logicSearch" type="text" placeholder="Поиск сцены или концовки...">
+          <div class="row">
+            <button id="btnLogicAddScene" class="sm col" type="button">+ Сцена</button>
+            <button id="btnLogicAddEnding" class="sm danger col" type="button">+ Концовка</button>
+          </div>
+          <button id="btnLogicMeta" class="sm" type="button">Настройки квеста и переменные</button>
+        </div>
+        <div id="logicNavList" class="logic-nav-list"></div>
+      </aside>
+
+      <section id="logicEditor" class="logic-editor"></section>
+    </section>
+
+    <!-- RIGHT SIMULATOR DRAWER -->
+    <aside id="simDrawer" class="sim-drawer">
+      <div class="sim-hdr">
+        <span>Симулятор движка</span>
+        <div class="row" style="gap:4px;">
+          <button id="btnSimRestart" class="sm" type="button">Заново</button>
+          <button id="btnSimClose" class="ghost sm" type="button">&times;</button>
+        </div>
+      </div>
+      <div id="simBody" class="sim-body">
+        <div style="color:var(--muted)">Нажмите «Тест в движке», чтобы запустить текущий проект в реальном QuestEngine.</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="status-bar">
+    <div id="statusLeft">Готово к работе</div>
+    <div id="statusRight">Сцен: 0 | Концовок: 0 | Глав: 0</div>
+  </footer>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
