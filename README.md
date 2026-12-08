@@ -12,12 +12,17 @@ TG-Quest-Engine is a data-driven branching interactive fiction platform for Tele
 
 ## Core Features
 
-* **Persistent Progress (SQLite WAL)**: Player states, flags, choice history, unlocked chapters, and endings survive container rebuilds and bot restarts (`QUEST_DATA_DIR/progress.db`).
+* **Persistent Progress (SQLite WAL) & Save Modes**: Player states, flags, choice history, unlocked chapters, and endings survive container rebuilds and bot restarts (`QUEST_DATA_DIR/progress.db`). Players can switch save modes in `/menu` → **Settings** (`Save everything`, `Save endings only`, or `Save nothing`).
+* **Immersive Telegram UI**:
+  * **2-Line ReplyKeyboard Choices**: Scene options use `ReplyKeyboardMarkup` with balanced 2-line wrapping (`wrap_reply_button`) and automatically hide when browsing menus or endings.
+  * **Cinematic Chapter Splashes**: Chapter headers appear only on quest start, entering a new chapter, or manual chapter rollback (never repeated on fail auto-rollback).
+  * **Media & Multi-Message Scenes**: Supports sequential scene messages, pre-chapter `transition_text`, stickers, and scene/ending images (local file path, URL, or Telegram `file_id`).
+  * **Clear Chat**: In-menu **Clear chat** button deletes recent bot/user messages within Telegram's 48-hour window.
 * **Chapters & Rollback System**:
-  * **Rollback to Death Spot** (`/back` or post-death button): Steps right back before the fatal choice with exact pre-death variables intact.
+  * **Return to Fail Spot**: Steps right back before the fatal choice with exact pre-death variables intact.
   * **Chapter Checkpoints**: Automatically snapshots `state`, flags, and choice history at chapter boundaries.
-  * **Chapter Jump** (`/chapters`): Roll back to the start of the current chapter or any previously unlocked chapter.
-* **Accurate Ending Counter** (`/endings`): Automatically scans reachable endings from the quest graph using deterministic IDs (`ending_id` or canonical title digest) instead of process-random Python `hash()` or stale hardcoded totals.
+  * **Chapter Manager** (`/chapters`): Roll back to the start of the current chapter or any previously unlocked chapter.
+* **Chapter-Grouped Interactive Endings** (`/endings`): Automatically scans reachable endings using deterministic IDs (`ending_id` or canonical title digest), groups them by chapter, and lets players tap any unlocked ending to view its full text, image, and sticker.
 * **Dual Execution Harness**: Shared `QuestEngine` powering both `telegram_bot.py` and `console_bot.py`.
 
 ---
@@ -27,7 +32,9 @@ TG-Quest-Engine is a data-driven branching interactive fiction platform for Tele
 Optional fields supported on top of the standard `initial_state` + `scenes` schema:
 
 * `chapters`: Ordered list of chapters `{ "id": "ch1", "title": "Chapter 1", "start_scene": "scene_1", "scenes": [...] }` (or `"chapter"` per scene).
-* `ending_id` / `ending_title` on `logic` blocks or ending scenes: Groups variants of the same logical ending under one canonical ID.
+* `image`: Optional string or conditional list on scenes and `logic` ending blocks (local path under `assets/` or `quests/`, `https://` URL, or Telegram `file_id`).
+* `value` list / `\n---\n` & `transition_text`: Split a scene into multiple sequential messages, or emit a transition message before a chapter splash.
+* `is_ending` / `is_victory` / `ending_id` / `ending_title`: Marks victory/ending scenes and groups variants of the same logical ending under one canonical ID.
 * `countable: false` on defensive fallback `logic` blocks: Prevents unreachable stubs from inflating total endings.
 * `actions` on `logic` blocks: Executed alongside `option.actions` when that branch matches.
 
