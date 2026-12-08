@@ -75,11 +75,7 @@
           chapterId: 'ch1',
         },
       },
-      layout: {
-        start: { x: 60, y: 90 },
-        hallway: { x: 370, y: 60 },
-        end_fail_1: { x: 370, y: 240 },
-      },
+      layout: {},
       // Tool 1: Non-compiled Human Storyboard & Notes
       boardNodes: {
         beat_1: { id: 'beat_1', kind: 'beat', title: 'Opening Hook', body: 'Player wakes up with amnesia and must decide whether to explore or rush.', linkedSceneId: 'start', x: 80, y: 90 },
@@ -224,32 +220,80 @@
     };
   }
 
+  function estimateNodeHeight(proj, id) {
+    if (proj.scenes[id]) {
+      const n = (proj.scenes[id].options || []).length;
+      return 112 + Math.min(n, 4) * 26 + (n > 4 ? 16 : 0);
+    }
+    return 115;
+  }
+
   function autoLayoutProject(proj) {
     const layout = proj.layout || {};
     const chapters = proj.chapters.length ? proj.chapters : [{ id: '_all', title: 'All Scenes', scenes: Object.keys(proj.scenes) }];
-    let yCursor = 60;
+    const COL_STEP = 430;
+    const ROW_GAP = 56;
+    let yCursor = 70;
+
     chapters.forEach((ch) => {
       const chScenes = ch.scenes.filter((s) => proj.scenes[s]);
-      const cols = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(chScenes.length || 1))));
-      chScenes.forEach((sid, idx) => {
-        const col = idx % cols;
-        const row = Math.floor(idx / cols);
-        if (!layout[sid]) layout[sid] = { x: 60 + col * 290, y: yCursor + 40 + row * 195 };
-      });
+      const chSet = new Set(chScenes);
       const chEndings = Object.keys(proj.endings).filter((eid) => proj.endings[eid].chapterId === ch.id);
-      chEndings.forEach((eid, idx) => {
-        if (!layout[eid]) layout[eid] = { x: 60 + cols * 290 + 70, y: yCursor + 40 + idx * 150 };
+      const chAll = new Set([...chScenes, ...chEndings]);
+      if (!chAll.size) return;
+
+      // BFS topological column assignment within chapter
+      const depth = {};
+      const start = (ch.start_scene && chSet.has(ch.start_scene)) ? ch.start_scene : chScenes[0];
+      const q = start ? [start] : [];
+      if (start) depth[start] = 0;
+
+      while (q.length) {
+        const cur = q.shift();
+        const sc = proj.scenes[cur];
+        if (!sc) continue;
+        (sc.options || []).forEach((opt) => {
+          (opt.logic || []).forEach((rule) => {
+            const tgt = rule.endingRef && chAll.has(rule.endingRef) ? rule.endingRef : (rule.next && chAll.has(rule.next) ? rule.next : null);
+            if (tgt && depth[tgt] === undefined) {
+              depth[tgt] = depth[cur] + 1;
+              q.push(tgt);
+            }
+          });
+        });
+      }
+
+      let maxCol = Math.max(0, ...Object.values(depth));
+      chScenes.forEach((sid) => { if (depth[sid] === undefined) { depth[sid] = maxCol; } });
+      chEndings.forEach((eid) => { if (depth[eid] === undefined) { depth[eid] = maxCol + 1; } });
+
+      // Group by column and stack vertically with real node heights
+      const cols = {};
+      chAll.forEach((id) => {
+        const c = depth[id] || 0;
+        (cols[c] = cols[c] || []).push(id);
       });
-      const rows = Math.max(Math.ceil(chScenes.length / cols), chEndings.length, 1);
-      yCursor += rows * 195 + 110;
+
+      let chapterMaxY = yCursor + 40;
+      Object.entries(cols).forEach(([colStr, ids]) => {
+        const col = Number(colStr);
+        let y = yCursor + 40;
+        ids.forEach((id) => {
+          if (!layout[id]) layout[id] = { x: 70 + col * COL_STEP, y };
+          y += estimateNodeHeight(proj, id) + ROW_GAP;
+        });
+        chapterMaxY = Math.max(chapterMaxY, y);
+      });
+
+      yCursor = chapterMaxY + 70;
     });
 
-    let extraX = 60;
+    let extraX = 70;
     Object.keys(proj.scenes).forEach((sid) => {
-      if (!layout[sid]) { layout[sid] = { x: extraX, y: yCursor }; extraX += 280; }
+      if (!layout[sid]) { layout[sid] = { x: extraX, y: yCursor }; extraX += COL_STEP; }
     });
     Object.keys(proj.endings).forEach((eid) => {
-      if (!layout[eid]) { layout[eid] = { x: extraX, y: yCursor }; extraX += 280; }
+      if (!layout[eid]) { layout[eid] = { x: extraX, y: yCursor }; extraX += COL_STEP; }
     });
     proj.layout = layout;
   }
@@ -455,7 +499,7 @@
         minX = Math.min(minX, pos.x);
         minY = Math.min(minY, pos.y);
         maxX = Math.max(maxX, pos.x + 245);
-        maxY = Math.max(maxY, pos.y + 135);
+        maxY = Math.max(maxY, pos.y + estimateNodeHeight(p, id));
       });
       const box = document.createElement('div');
       box.className = 'uml-chapter-box';
@@ -549,16 +593,28 @@
     const edges = getAllUmlEdges();
     svg.innerHTML = `<defs><marker id="umlArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker></defs>`;
 
+    const pillNodes = [];
     edges.forEach((e) => {
       const a = p.layout[e.from];
       const b = p.layout[e.to];
       if (!a || !b) return;
       const x1 = a.x + 245;
-      const y1 = a.y + 52 + (e.optIndex % 3) * 14;
+      const y1 = a.y + 54 + (e.optIndex % 4) * 18;
       const x2 = b.x;
-      const y2 = b.y + 52;
-      const dx = Math.max(55, Math.abs(x2 - x1) * 0.45);
-      const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+      const y2 = b.y + 54;
+      let d, mx, my;
+      if (x2 >= x1 - 10) {
+        const dx = Math.max(60, (x2 - x1) * 0.45);
+        d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        mx = (x1 + x2) / 2;
+        my = (y1 + y2) / 2;
+      } else {
+        // Loop / backward edge: arc cleanly above both cards
+        const topY = Math.min(a.y, b.y) - 55 - (e.optIndex % 3) * 24;
+        d = `M ${x1} ${y1} C ${x1 + 70} ${topY}, ${x2 - 70} ${topY}, ${x2} ${y2}`;
+        mx = (x1 + x2) / 2;
+        my = topY + 12;
+      }
       const selected = isEdgeSelected(e);
 
       const selectThisEdge = (ev) => {
@@ -580,17 +636,15 @@
       svg.appendChild(hit);
       svg.appendChild(path);
 
-      // Interactive label pill at midpoint
-      const mx = (x1 + x2) / 2;
-      const my = (y1 + y2) / 2;
       const shortLbl = e.label.length > 22 ? e.label.slice(0, 21) + '…' : e.label;
       const w = Math.max(56, shortLbl.length * 6.5 + 14);
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       g.setAttribute('class', `edge-pill ${selected ? 'selected' : ''}`);
       g.innerHTML = `<rect x="${mx - w / 2}" y="${my - 10}" width="${w}" height="20"></rect><text x="${mx}" y="${my}">${escHtml(shortLbl)}</text>`;
       g.addEventListener('click', selectThisEdge);
-      svg.appendChild(g);
+      pillNodes.push(g);
     });
+    pillNodes.forEach((g) => svg.appendChild(g));
   }
 
   function onUmlNodeMouseDown(ev, id) {
