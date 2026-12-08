@@ -383,10 +383,11 @@ class QuestEngineTestSuite(unittest.TestCase):
         fake_dotenv = types.ModuleType("dotenv")
         fake_dotenv.load_dotenv = lambda: None
 
-        saved_env = {k: os.environ.get(k) for k in ("BOT_TOKEN", "QUESTS_DIR", "QUEST_DB_PATH")}
+        saved_env = {k: os.environ.get(k) for k in ("BOT_TOKEN", "QUESTS_DIR", "QUEST_DB_PATH", "QUEST_SYNC_DELETE")}
         os.environ["BOT_TOKEN"] = "123:TEST"
         os.environ["QUESTS_DIR"] = self.quests_dir
         os.environ["QUEST_DB_PATH"] = os.path.join(self.tmpdir.name, "tg_test.db")
+        os.environ["QUEST_SYNC_DELETE"] = "1"
         orig_telebot = sys.modules.get("telebot")
         orig_types = sys.modules.get("telebot.types")
         orig_dotenv = sys.modules.get("dotenv")
