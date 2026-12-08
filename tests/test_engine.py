@@ -336,6 +336,7 @@ class QuestEngineTestSuite(unittest.TestCase):
 
         registered_commands: list[object] = []
         sent_stickers: list[str] = []
+        sent_photos: list[object] = []
         deleted_msg_ids: list[int] = []
         msg_seq = [100]
 
@@ -361,6 +362,10 @@ class QuestEngineTestSuite(unittest.TestCase):
             def send_sticker(self, _cid, sticker, **_kw):
                 msg_seq[0] += 1
                 sent_stickers.append(sticker)
+                return types.SimpleNamespace(message_id=msg_seq[0])
+            def send_photo(self, _cid, photo, **_kw):
+                msg_seq[0] += 1
+                sent_photos.append(photo)
                 return types.SimpleNamespace(message_id=msg_seq[0])
             def delete_message(self, _cid, mid):
                 deleted_msg_ids.append(mid)
@@ -470,6 +475,11 @@ class QuestEngineTestSuite(unittest.TestCase):
             lines = wrapped.split("\n")
             self.assertEqual(len(lines), 2)
             self.assertTrue(all(len(line) > 0 for line in lines))
+
+            # Test image sending (local file & URL)
+            tg_mod._send_image(555, "assets/bot_avatar.png")
+            tg_mod._send_image(555, "https://example.com/scene.png")
+            self.assertEqual(len(sent_photos), 2)
 
             # Test preserve_progress=False preserves unlocked_endings
             tg_mod.engine.start_quest(555, "quest", preserve_progress=False)

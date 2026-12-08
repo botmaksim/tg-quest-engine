@@ -175,6 +175,31 @@ def _build_scene_reply_keyboard(view: SceneView) -> ReplyKeyboardMarkup:
     return kb
 
 
+def _send_image(chat_id: int, image_ref: str | None) -> None:
+    ref = str(image_ref or "").strip()
+    if not ref:
+        return
+    try:
+        if ref.startswith("http://") or ref.startswith("https://"):
+            sent = bot.send_photo(chat_id, ref)
+        else:
+            candidates = [
+                os.path.abspath(ref),
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), ref),
+                os.path.join(engine.quests_dir, ref),
+            ]
+            local_file = next((p for p in candidates if os.path.isfile(p)), None)
+            if local_file:
+                with open(local_file, "rb") as fh:
+                    sent = bot.send_photo(chat_id, fh)
+            else:
+                # Treat as Telegram file_id
+                sent = bot.send_photo(chat_id, ref)
+        _track_msg_id(chat_id, getattr(sent, "message_id", None))
+    except Exception as exc:
+        print(f"Failed to send image '{ref}': {exc}")
+
+
 def send_chapter_splash(chat_id: int, chapter_title: str) -> None:
     if chapter_title:
         _send_html(chat_id, f"📖 <b>{_esc(chapter_title)}</b>")
@@ -193,6 +218,9 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
     if show_chapter_splash:
         send_chapter_splash(chat_id, view.chapter_title)
 
+    if getattr(view, "image", None):
+        _send_image(chat_id, view.image)
+
     kb = _build_scene_reply_keyboard(view)
     msgs = [m for m in (getattr(view, "messages", None) or [view.text]) if str(m).strip()]
     if not msgs:
@@ -203,6 +231,9 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
 
 
 def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
+    if getattr(res, "image", None):
+        _send_image(chat_id, res.image)
+
     _send_chunked(chat_id, f"💀 {_esc(res.ending_text)}")
 
     if res.sticker:
@@ -491,6 +522,9 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
         send_ending_outcome(chat_id, res)
         return
 
+    if getattr(res, "image", None):
+        _send_image(chat_id, res.image)
+
     if res.sticker:
         try:
             bot.send_sticker(chat_id, res.sticker)
@@ -612,6 +646,8 @@ def handle_callback(call):
             InlineKeyboardButton("↩️ Back to endings", callback_data=back_cb),
             InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"),
         )
+        if detail.get("image"):
+            _send_image(chat_id, detail["image"])
         if detail.get("sticker"):
             try:
                 sent_st = bot.send_sticker(chat_id, detail["sticker"])
