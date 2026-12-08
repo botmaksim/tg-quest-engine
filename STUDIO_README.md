@@ -40,15 +40,17 @@ Click **Guide (?)** in the top bar (or press `?`) at any time for the built-in i
 ### Keyboard Shortcuts (when not typing in an input)
 | Key | Action |
 |---|---|
+| `Ctrl+K` or `/` | Open **Command Palette** (fuzzy-jump to any scene/ending or run action) |
 | `S` or `N` | Create a new **Scene** |
 | `E` | Create a new **Ending / Fail** |
 | `C` | Create a new **Chapter** |
+| `D` / `R` | **Duplicate** / **Rename** selected node |
 | `L` | Toggle **Link Mode** (click source scene, then target node to create a choice + arrow) |
-| `A` | **Auto-Layout** chapters, scenes & endings |
-| `0` or `F` | **Center** / reset pan & zoom |
+| `B` | Toggle left navigator sidebar |
+| `A` / `0` | **Auto-Layout** / **Center** pan & zoom |
+| `Ctrl+Z` | **Undo** last edit (up to 25 steps) |
 | `Delete` / `Backspace` | Delete selected node or transition |
-| `Ctrl+S` | Save to `quests/<id>.json` |
-| `Ctrl+Enter` | Open **Engine Simulator** |
+| `Ctrl+S` / `Ctrl+Enter` | Save to `quests/<id>.json` / Open **Engine Simulator** |
 | `?` | Open **Guide & Examples** |
 
 ---

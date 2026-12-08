@@ -254,9 +254,34 @@
     proj.layout = layout;
   }
 
+  const undoStack = [];
+  let isUndoing = false;
+
   function saveLocal() {
+    if (!isUndoing) {
+      const snap = JSON.stringify(state.project);
+      if (undoStack[undoStack.length - 1] !== snap) {
+        undoStack.push(snap);
+        if (undoStack.length > 25) undoStack.shift();
+      }
+    }
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project)); } catch (_e) {}
     updateStatusCounts();
+  }
+
+  function undoLast() {
+    if (undoStack.length < 2) { setStatus('Nothing to undo.', 'warn'); return; }
+    undoStack.pop();
+    const prev = undoStack[undoStack.length - 1];
+    isUndoing = true;
+    try {
+      state.project = JSON.parse(prev);
+      try { localStorage.setItem(STORAGE_KEY, prev); } catch (_e) {}
+      if (state.mode === 'board') renderBoard(); else renderUml();
+      setStatus('Undid last change.', 'ok');
+    } finally {
+      isUndoing = false;
+    }
   }
 
   function loadLocal() {
@@ -1839,19 +1864,142 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       setStatus(`Promoted ${count} Story Beats into UML Compiler.`, 'ok');
     };
 
+    const toggleNav = () => {
+      document.getElementById('umlNavPane').classList.toggle('collapsed');
+    };
+    document.getElementById('btnToggleNav').onclick = toggleNav;
+
+    const duplicateSelected = () => {
+      const sel = state.uml.selection;
+      const p = state.project;
+      if (sel.type === 'scene' && p.scenes[sel.id]) {
+        let i = 1; while (p.scenes[`${sel.id}_copy${i}`]) i++;
+        const nid = `${sel.id}_copy${i}`;
+        p.scenes[nid] = JSON.parse(JSON.stringify(p.scenes[sel.id]));
+        const pos = p.layout[sel.id] || { x: 100, y: 100 };
+        p.layout[nid] = { x: pos.x + 40, y: pos.y + 40 };
+        if (p.chapters[0]) p.chapters[0].scenes.push(nid);
+        state.uml.selection = { type: 'scene', id: nid };
+        saveLocal(); renderUml(); setStatus(`Duplicated scene -> ${nid}`, 'ok');
+      } else if (sel.type === 'ending' && p.endings[sel.id]) {
+        let i = 1; while (p.endings[`${sel.id}_copy${i}`]) i++;
+        const nid = `${sel.id}_copy${i}`;
+        p.endings[nid] = { ...JSON.parse(JSON.stringify(p.endings[sel.id])), ending_id: nid };
+        const pos = p.layout[sel.id] || { x: 200, y: 100 };
+        p.layout[nid] = { x: pos.x + 40, y: pos.y + 40 };
+        state.uml.selection = { type: 'ending', id: nid };
+        saveLocal(); renderUml(); setStatus(`Duplicated ending -> ${nid}`, 'ok');
+      }
+    };
+
+    const renameSelectedScene = () => {
+      const sel = state.uml.selection;
+      const p = state.project;
+      if (sel.type !== 'scene' || !p.scenes[sel.id]) return;
+      const oldId = sel.id;
+      const newId = (typeof prompt === 'function' ? prompt('New scene ID:', oldId) : '') || '';
+      const clean = newId.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (!clean || clean === oldId || p.scenes[clean]) return;
+      p.scenes[clean] = p.scenes[oldId];
+      delete p.scenes[oldId];
+      p.layout[clean] = p.layout[oldId];
+      delete p.layout[oldId];
+      p.chapters.forEach((c) => {
+        c.scenes = c.scenes.map((s) => (s === oldId ? clean : s));
+        if (c.start_scene === oldId) c.start_scene = clean;
+      });
+      Object.values(p.scenes).forEach((sc) => {
+        (sc.options || []).forEach((o) => (o.logic || []).forEach((r) => { if (r.next === oldId) r.next = clean; }));
+      });
+      state.uml.selection = { type: 'scene', id: clean };
+      saveLocal(); renderUml(); setStatus(`Renamed ${oldId} -> ${clean}`, 'ok');
+    };
+
+    // Command Palette (Ctrl+K / /)
+    const cmdModal = document.getElementById('cmdModal');
+    const cmdInput = document.getElementById('cmdInput');
+    const cmdList = document.getElementById('cmdList');
+    let cmdActiveIdx = 0;
+    let cmdItems = [];
+
+    const buildCmdItems = (query) => {
+      const q = query.trim().toLowerCase();
+      const p = state.project;
+      const items = [
+        { label: '+ New Scene', tag: 'S', run: addSceneQuick },
+        { label: '+ New Ending / Fail', tag: 'E', run: addEndingQuick },
+        { label: '+ New Chapter', tag: 'C', run: addChapterQuick },
+        { label: 'Validate Quest Graph', tag: 'Check', run: validateCurrent },
+        { label: 'Test in Engine Simulator', tag: 'Ctrl+Enter', run: () => startSimulator() },
+        { label: 'Save to quests/', tag: 'Ctrl+S', run: saveQuestToDisk },
+        { label: 'Export Interactive UML (.html)', tag: 'HTML', run: exportUmlHtml },
+        { label: 'Export Engine JSON', tag: 'JSON', run: () => document.getElementById('btnExportJson').click() },
+        { label: 'Auto-Layout UML', tag: 'A', run: () => document.getElementById('btnCanvasAutoLayout').click() },
+        { label: 'Toggle Sidebar', tag: 'B', run: toggleNav },
+      ];
+      Object.keys(p.scenes).forEach((sid) => {
+        items.push({
+          label: `Scene: ${sid}`,
+          tag: 'Scene',
+          run: () => { state.uml.selection = { type: 'scene', id: sid }; switchMode('uml'); },
+        });
+      });
+      Object.entries(p.endings).forEach(([eid, e]) => {
+        items.push({
+          label: `Ending: ${e.ending_title || eid}`,
+          tag: e.isVictory ? 'Win' : 'End',
+          run: () => { state.uml.selection = { type: 'ending', id: eid }; switchMode('uml'); },
+        });
+      });
+      return items.filter((it) => !q || it.label.toLowerCase().includes(q) || it.tag.toLowerCase().includes(q)).slice(0, 20);
+    };
+
+    const renderCmdList = () => {
+      cmdItems = buildCmdItems(cmdInput.value);
+      cmdActiveIdx = Math.max(0, Math.min(cmdActiveIdx, cmdItems.length - 1));
+      cmdList.innerHTML = '';
+      cmdItems.forEach((it, idx) => {
+        const row = document.createElement('div');
+        row.className = `cmd-item ${idx === cmdActiveIdx ? 'active' : ''}`;
+        row.innerHTML = `<span>${escHtml(it.label)}</span><span class="nav-pill">${escHtml(it.tag)}</span>`;
+        row.onclick = () => { cmdModal.classList.remove('open'); it.run(); };
+        cmdList.appendChild(row);
+      });
+    };
+
+    const openCmdPalette = () => {
+      cmdModal.classList.add('open');
+      cmdInput.value = '';
+      cmdActiveIdx = 0;
+      renderCmdList();
+      if (typeof cmdInput.focus === 'function') cmdInput.focus();
+    };
+    document.getElementById('btnCmdPalette').onclick = openCmdPalette;
+    cmdModal.onclick = (e) => { if (e.target === cmdModal) cmdModal.classList.remove('open'); };
+    cmdInput.oninput = () => { cmdActiveIdx = 0; renderCmdList(); };
+    cmdInput.onkeydown = (ev) => {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); cmdActiveIdx = Math.min(cmdItems.length - 1, cmdActiveIdx + 1); renderCmdList(); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); cmdActiveIdx = Math.max(0, cmdActiveIdx - 1); renderCmdList(); }
+      else if (ev.key === 'Enter' && cmdItems[cmdActiveIdx]) { ev.preventDefault(); cmdModal.classList.remove('open'); cmdItems[cmdActiveIdx].run(); }
+    };
+
     // Global Keyboard Hotkeys
     window.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         guideModal.classList.remove('open');
+        cmdModal.classList.remove('open');
         if (state.uml.linkMode) { state.uml.linkMode = false; state.uml.linkSourceId = null; updateLinkBtn(); }
         return;
       }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openCmdPalette(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveQuestToDisk(); return; }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undoLast(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') { ev.preventDefault(); startSimulator(); return; }
 
       const tag = (document.activeElement && document.activeElement.tagName) || '';
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
 
+      if (ev.key === '/') { ev.preventDefault(); openCmdPalette(); return; }
       if (ev.key === '?') { ev.preventDefault(); guideModal.classList.toggle('open'); return; }
       if (state.mode !== 'uml') return;
 
@@ -1860,6 +2008,9 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
       else if (k === 'e') { ev.preventDefault(); addEndingQuick(); }
       else if (k === 'c') { ev.preventDefault(); addChapterQuick(); }
       else if (k === 'l') { ev.preventDefault(); document.getElementById('btnCanvasLink').click(); }
+      else if (k === 'd') { ev.preventDefault(); duplicateSelected(); }
+      else if (k === 'r') { ev.preventDefault(); renameSelectedScene(); }
+      else if (k === 'b') { ev.preventDefault(); toggleNav(); }
       else if (k === 'a') { ev.preventDefault(); document.getElementById('btnCanvasAutoLayout').click(); }
       else if (k === '0' || k === 'f') { ev.preventDefault(); document.getElementById('btnCanvasCenter').click(); }
       else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelectedUmlNode(); }

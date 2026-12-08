@@ -34,9 +34,10 @@
       <button id="btnLoadQuest" type="button">Open</button>
       <button id="btnSaveDisk" class="success" type="button" title="Save compiled quest to quests/*.json (Ctrl+S)">Save</button>
       <div class="v-sep"></div>
+      <button id="btnCmdPalette" type="button" title="Quick Jump &amp; Actions (Ctrl+K or /)">Ctrl+K</button>
       <button id="btnValidate" type="button">Validate</button>
       <button id="btnRunSim" class="primary" type="button" title="Run in Engine Simulator (Ctrl+Enter)">Test</button>
-      <button id="btnGuide" class="warn" type="button" title="Detailed Guide &amp; Examples (?)">Guide (?)</button>
+      <button id="btnGuide" class="warn" type="button" title="Detailed Guide &amp; Examples (?)">?</button>
       <div class="v-sep"></div>
       <button id="btnImportJson" type="button" title="Import Quest JSON, .studio.json, or UML (.mmd, .puml)">Import</button>
       <button id="btnExportJson" type="button" title="Export compiled JSON for tg-quest-engine">Export JSON</button>
@@ -87,7 +88,7 @@
 
     <!-- TOOL 2: INTERACTIVE UML QUEST COMPILER -->
     <section id="paneUml" class="view-pane active">
-      <aside class="left-mini-nav">
+      <aside id="umlNavPane" class="left-mini-nav">
         <div class="left-mini-head">
           <input id="umlSearch" type="text" placeholder="Filter scenes / endings...">
           <div class="row">
@@ -101,11 +102,12 @@
 
       <div id="umlCanvasWrap" class="canvas-wrap">
         <div class="canvas-toolbar">
+          <button id="btnToggleNav" class="sm" type="button" title="Toggle Sidebar (B)">Sidebar (B)</button>
           <button id="btnCanvasScene" class="sm" type="button" title="Hotkey: S">+ Scene (S)</button>
           <button id="btnCanvasEnding" class="sm danger" type="button" title="Hotkey: E">+ Ending (E)</button>
           <button id="btnCanvasChapter" class="sm" type="button" title="Hotkey: C">+ Chapter (C)</button>
-          <button id="btnCanvasLink" class="sm" type="button" title="Hotkey: L">Link Mode (L)</button>
-          <button id="btnCanvasAutoLayout" class="sm" type="button" title="Hotkey: A">Auto-Layout (A)</button>
+          <button id="btnCanvasLink" class="sm" type="button" title="Hotkey: L">Link (L)</button>
+          <button id="btnCanvasAutoLayout" class="sm" type="button" title="Hotkey: A">Layout (A)</button>
           <button id="btnCanvasCenter" class="sm" type="button" title="Hotkey: 0">Center (0)</button>
         </div>
         <div id="umlViewport" class="canvas-viewport">
@@ -114,12 +116,13 @@
           <div id="umlNodesLayer"></div>
         </div>
         <div class="hotkey-hud">
-          <span><kbd>Click Node/Edge</kbd> edit</span>
+          <span><kbd>Ctrl+K</kbd> jump</span>
           <span><kbd>S</kbd> scene</span>
           <span><kbd>E</kbd> ending</span>
-          <span><kbd>C</kbd> chapter</span>
           <span><kbd>L</kbd> link</span>
-          <span><kbd>A</kbd> layout</span>
+          <span><kbd>D</kbd> duplicate</span>
+          <span><kbd>R</kbd> rename</span>
+          <span><kbd>Ctrl+Z</kbd> undo</span>
           <span><kbd>Del</kbd> delete</span>
           <span><kbd>?</kbd> guide</span>
         </div>
@@ -181,15 +184,15 @@
 
         <div class="card">
           <div class="card-hdr"><span>2. Keyboard Shortcuts (UML Canvas)</span></div>
-          <div><kbd>S</kbd> or <kbd>N</kbd> — Create new Scene at viewport center</div>
-          <div><kbd>E</kbd> — Create new Ending / Fail node</div>
-          <div><kbd>C</kbd> — Create new Chapter group</div>
-          <div><kbd>L</kbd> — Toggle Link Mode (click source scene &rarr; target node to create a choice button + arrow)</div>
-          <div><kbd>A</kbd> — Auto-Layout all chapters, scenes &amp; endings</div>
-          <div><kbd>0</kbd> or <kbd>F</kbd> — Center / reset canvas pan &amp; zoom</div>
+          <div><kbd>Ctrl+K</kbd> or <kbd>/</kbd> — Command Palette (fuzzy-jump to any scene/ending or action)</div>
+          <div><kbd>S</kbd> / <kbd>E</kbd> / <kbd>C</kbd> — New Scene / Ending / Chapter</div>
+          <div><kbd>D</kbd> / <kbd>R</kbd> — Duplicate / Rename selected node</div>
+          <div><kbd>L</kbd> — Toggle Link Mode (click source scene &rarr; target node)</div>
+          <div><kbd>B</kbd> — Toggle left navigator sidebar</div>
+          <div><kbd>A</kbd> / <kbd>0</kbd> — Auto-Layout / Center view</div>
+          <div><kbd>Ctrl+Z</kbd> — Undo last edit (up to 25 steps)</div>
           <div><kbd>Delete</kbd> / <kbd>Backspace</kbd> — Delete selected node or transition rule</div>
-          <div><kbd>Ctrl+S</kbd> — Save compiled quest to <code>quests/&lt;id&gt;.json</code></div>
-          <div><kbd>Ctrl+Enter</kbd> — Run Engine Simulator</div>
+          <div><kbd>Ctrl+S</kbd> / <kbd>Ctrl+Enter</kbd> — Save to <code>quests/</code> / Run Simulator</div>
           <div><kbd>?</kbd> — Open this Guide</div>
         </div>
       </div>
@@ -226,6 +229,14 @@
         </div>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- COMMAND PALETTE MODAL (Ctrl+K) -->
+<div id="cmdModal" class="modal-backdrop">
+  <div class="cmd-box">
+    <input id="cmdInput" class="cmd-input" type="text" placeholder="Jump to scene, ending, or run action (Validate, Test, Save, Export)...">
+    <div id="cmdList" class="cmd-list"></div>
   </div>
 </div>
 
