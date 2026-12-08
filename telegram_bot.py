@@ -869,7 +869,7 @@ if __name__ == "__main__":
     print("Setting up bot commands...")
     bot.set_my_commands(
         [
-            BotCommand("/start", "Начать игру"),
+            BotCommand("/start", "Начать"),
             BotCommand("/menu", "Меню"),
             BotCommand("/chapters", "Главы"),
             BotCommand("/endings", "Концовки"),
