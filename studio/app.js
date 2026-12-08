@@ -117,6 +117,7 @@
           ending_title: sc.ending_title || '',
         } : {}),
         text: Array.isArray(sc.text) ? sc.text : [{ default: true, value: String(sc.text || '') }],
+        ...(sc.image ? { image: String(sc.image) } : {}),
         options: (sc.options || []).map((opt) => ({
           text: Array.isArray(opt.text) ? opt.text : [{ default: true, value: String(opt.text || 'Continue') }],
           actions: Array.isArray(opt.actions) ? [...opt.actions] : [],
@@ -131,6 +132,7 @@
                   ending_title: title,
                   ending: String(r.ending || ''),
                   sticker: r.sticker || '',
+                  image: r.image || '',
                   countable: r.countable !== false,
                   isVictory: /victory|win|epilogue/i.test(eid + ' ' + title),
                   chapterId: sceneToChap[sid] || (chapters[0] && chapters[0].id) || '',
@@ -176,6 +178,7 @@
           ...(sc.ending_title ? { ending_title: sc.ending_title } : {}),
         } : {}),
         text: (sc.text || []).map((t) => ({ ...t })),
+        ...(sc.image ? { image: sc.image } : {}),
         options: (sc.options || []).map((opt) => {
           const compiledOpt = { text: (opt.text || []).map((t) => ({ ...t })) };
           if (opt.actions && opt.actions.length) compiledOpt.actions = [...opt.actions];
@@ -190,6 +193,7 @@
               if (e.ending_id) r.ending_id = e.ending_id;
               if (e.ending_title) r.ending_title = e.ending_title;
               if (e.sticker) r.sticker = e.sticker;
+              if (e.image) r.image = e.image;
               if (e.countable === false) r.countable = false;
             } else if (rule.next) {
               r.next = rule.next;
@@ -780,6 +784,9 @@
         </div>
         <label class="field-lbl">Chapter</label>
         <select id="scChapSel"><option value="">(no chapter)</option>${chapOpts}</select>
+        <label class="field-lbl">Image (path, URL, or Telegram file_id)</label>
+        <input id="scImgInp" type="text" value="${escAttr(sc.image || '')}" placeholder="e.g. assets/bot_avatar.png or https://...">
+        <div id="scImgPrev">${sc.image && resolveMediaSrc(sc.image) ? `<img src="${escAttr(resolveMediaSrc(sc.image))}" style="max-width:100%;max-height:130px;border-radius:8px;margin-top:4px;border:1px solid var(--border);" onerror="this.style.display='none'">` : ''}</div>
         <div class="card-hdr" style="font-size:11.5px;color:var(--muted);margin-top:4px;"><span>Text Variants</span><button id="btnScAddTxt" class="sm" type="button">+ Condition</button></div>
         <div id="scTxtsBox" style="display:flex;flex-direction:column;gap:8px;"></div>
       </div>
@@ -797,6 +804,13 @@
       if (t) t.scenes.push(sid);
       saveLocal();
       renderUmlCanvas();
+    };
+    document.getElementById('scImgInp').oninput = (e) => {
+      const val = e.target.value.trim();
+      if (val) sc.image = val; else delete sc.image;
+      const src = resolveMediaSrc(val);
+      document.getElementById('scImgPrev').innerHTML = src ? `<img src="${escAttr(src)}" style="max-width:100%;max-height:130px;border-radius:8px;margin-top:4px;border:1px solid var(--border);" onerror="this.style.display='none'">` : '';
+      saveLocal();
     };
     document.getElementById('btnScSim').onclick = () => startSimulator(sid);
     document.getElementById('btnScDel').onclick = () => deleteSelectedUmlNode();
@@ -858,6 +872,8 @@
         <input id="endTitleInp" type="text" value="${escAttr(end.ending_title || '')}">
         <label class="field-lbl">Ending Text</label>
         <textarea id="endBodyInp" rows="5">${escHtml(end.ending || '')}</textarea>
+        <label class="field-lbl">Image (path, URL, or Telegram file_id)</label>
+        <input id="endImgInp" type="text" value="${escAttr(end.image || '')}" placeholder="e.g. assets/end.png or https://...">
         <label class="field-lbl">Telegram Sticker file_id (optional)</label>
         <input id="endStickerInp" type="text" value="${escAttr(end.sticker || '')}">
         <label class="row"><input id="endCountInp" type="checkbox" ${end.countable !== false ? 'checked' : ''} style="width:auto;"> Count in /endings</label>
@@ -867,6 +883,7 @@
     document.getElementById('endIdInp').onchange = (e) => { end.ending_id = e.target.value.trim(); saveLocal(); renderUml(); };
     document.getElementById('endTitleInp').oninput = (e) => { end.ending_title = e.target.value; saveLocal(); renderUmlCanvas(); renderUmlNav(); };
     document.getElementById('endBodyInp').oninput = (e) => { end.ending = e.target.value; saveLocal(); renderUmlCanvas(); };
+    document.getElementById('endImgInp').oninput = (e) => { end.image = e.target.value.trim(); saveLocal(); };
     document.getElementById('endStickerInp').oninput = (e) => { end.sticker = e.target.value.trim(); saveLocal(); };
     document.getElementById('endCountInp').onchange = (e) => { end.countable = e.target.checked; saveLocal(); };
     document.getElementById('endWinInp').onchange = (e) => { end.isVictory = e.target.checked; saveLocal(); renderUml(); };
@@ -1287,12 +1304,26 @@
     renderSimDrawer(await resp.json());
   }
 
+  function resolveMediaSrc(ref) {
+    const s = String(ref || '').trim();
+    if (!s) return '';
+    if (s.startsWith('http://') || s.startsWith('https://')) return s;
+    if (s.includes('/') || /\.(png|jpe?g|gif|webp)$/i.test(s)) return `/api/media?path=${encodeURIComponent(s)}`;
+    return '';
+  }
+
   function renderSimDrawer(data) {
     const body = document.getElementById('simBody');
     const v = data.view;
     let html = '';
-    if (data.ending_text) html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}</div>`;
+    if (data.ending_text) {
+      const endImg = resolveMediaSrc(data.image);
+      if (endImg) html += `<img src="${escAttr(endImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
+      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}</div>`;
+    }
     html += `<div style="font-size:11.5px;color:var(--muted)">Scene: <b>${escHtml(v.scene_id)}</b> | Chapter: ${escHtml(v.chapter_title)} | Endings: ${v.unlocked_endings}/${v.total_endings}</div>`;
+    const scImg = resolveMediaSrc(v.image);
+    if (scImg) html += `<img src="${escAttr(scImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
     html += `<div class="sim-bubble">${escHtml(v.text)}</div><div class="sim-opts">`;
     (v.options || []).forEach((o) => { html += `<button class="sim-opt-btn" data-opt="${o.index}" type="button">${escHtml(o.label)}</button>`; });
     if (v.can_return_to_fail) html += `<button id="btnSimRbFail" class="sim-opt-btn" type="button">Return to fail spot</button>`;

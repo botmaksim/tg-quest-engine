@@ -20,7 +20,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from quest_engine import (
     QuestDefinition,
@@ -158,6 +158,7 @@ class SimSessionManager:
                 "status": "ending" if res.ending_triggered else "scene",
                 "ending_text": res.ending_text,
                 "ending_id": res.ending_id,
+                "image": res.image,
                 "is_new_ending": res.ending_is_new,
                 "chapter_changed": res.chapter_changed,
                 "auto_rolled_back": bool(res.auto_rolled_back_to_chapter),
@@ -194,6 +195,7 @@ class SimSessionManager:
                 "can_return_to_fail": view.can_return_to_fail,
                 "unlocked_endings": len(rec.get("unlocked_endings", [])),
                 "total_endings": view.total_endings,
+                "image": getattr(view, "image", None),
             },
             "state": rec.get("state", {}),
             "chapters": engine.get_chapters_overview(1, "sim"),
@@ -269,6 +271,30 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             data = json.loads(target.read_text(encoding="utf-8"))
             self._send_json(HTTPStatus.OK, {"id": qid, "data": data})
+            return
+
+        if path == "/api/media":
+            qs = parse_qs(parsed.query)
+            rel_img = (qs.get("path") or [""])[0].lstrip("/")
+            if not rel_img:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing path"})
+                return
+            candidates = [(BASE_DIR / rel_img).resolve(), (QUESTS_DIR / rel_img).resolve()]
+            allowed_roots = [str((BASE_DIR / "assets").resolve()), str(QUESTS_DIR.resolve())]
+            target = next(
+                (p for p in candidates if p.is_file() and any(str(p).startswith(r + os.sep) for r in allowed_roots)),
+                None,
+            )
+            if not target:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Image not found"})
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            content = target.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
             return
 
         # Serve static files from studio/

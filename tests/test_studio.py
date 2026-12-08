@@ -89,6 +89,10 @@ class StudioTestSuite(unittest.TestCase):
         self.assertEqual(st2, 200)
         self.assertIn("state", step)
 
+        with _OPENER.open(f"http://127.0.0.1:{self.port}/api/media?path=assets/bot_avatar.png") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(len(resp.read()) > 1000)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
