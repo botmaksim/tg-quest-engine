@@ -274,6 +274,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                         )
                         catalog.setdefault(eid, {
                             "id": eid, "title": etitle, "text": item_text, "sticker": item.get("sticker", ""),
+                            "image": item.get("image", ""),
                             "is_victory": True, "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
                         })
                         registered_variants = True
@@ -287,6 +288,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                 )
                 catalog.setdefault(eid, {
                     "id": eid, "title": etitle, "text": default_text, "sticker": sdata.get("sticker", ""),
+                    "image": sdata.get("image", ""),
                     "is_victory": True, "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
                 })
 
@@ -306,6 +308,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                             "title": etitle,
                             "text": end_txt,
                             "sticker": lb.get("sticker", ""),
+                            "image": lb.get("image", ""),
                             "is_victory": bool(lb.get("is_victory", False)),
                             "chapter_id": ch_info["id"],
                             "chapter_title": ch_info["title"],
@@ -550,6 +553,7 @@ class SceneView:
     fail_scene_id: str = ""
     missing_scene: bool = False
     messages: list[str] = field(default_factory=list)
+    image: str | None = None
 
 
 @dataclass
@@ -559,6 +563,7 @@ class ChoiceResult:
     error: str = ""
     messages: list[str] = field(default_factory=list)
     sticker: str | None = None
+    image: str | None = None
     ending_triggered: bool = False
     ending_text: str = ""
     ending_id: str = ""
@@ -830,6 +835,7 @@ class QuestEngine:
         scene_messages = split_text_messages(raw_val)
         if not scene_messages and text:
             scene_messages = [text]
+        scene_image = eval_text(scene_info.get("image", ""), state, qdef.data).strip() or None
 
         options_out: list[tuple[int, str]] = []
         for idx, opt in enumerate(scene_info.get("options", [])):
@@ -866,6 +872,7 @@ class QuestEngine:
             can_return_to_fail=can_fail_return,
             fail_scene_id=fail_scene_id,
             messages=scene_messages,
+            image=scene_image,
         )
 
     def choose_option(self, user_id: str | int, scene_id: str, opt_idx: int, quest_id: str | None = None) -> ChoiceResult:
@@ -960,6 +967,7 @@ class QuestEngine:
                     messages.extend(split_text_messages(txt_m))
 
         sticker = matched_block.get("sticker")
+        logic_image = eval_text(matched_block.get("image", ""), state, qdef.data).strip() or None
 
         if "ending" in matched_block:
             ending_text = eval_text(matched_block["ending"], state, qdef.data)
@@ -1020,6 +1028,7 @@ class QuestEngine:
                 valid=True,
                 messages=messages,
                 sticker=sticker,
+                image=logic_image,
                 ending_triggered=True,
                 ending_text=ending_text,
                 ending_id=eid,
@@ -1067,6 +1076,7 @@ class QuestEngine:
                 valid=True,
                 messages=messages,
                 sticker=sticker if (next_scene == "epilogue" or (view and view.is_ending_scene)) else None,
+                image=logic_image,
                 chapter_changed=chapter_changed,
                 new_chapter_title=next_ch["title"] if chapter_changed else "",
                 can_step_back=bool(rec["step_history"]),
@@ -1308,6 +1318,7 @@ class QuestEngine:
             "title": meta.get("title", ending_id),
             "text": meta.get("text", ""),
             "sticker": meta.get("sticker", ""),
+            "image": meta.get("image", ""),
             "is_victory": meta.get("is_victory", False),
         }
 

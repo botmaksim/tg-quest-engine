@@ -13,6 +13,8 @@ def _print_scene(view: SceneView) -> None:
     print("\n" + "=" * 56)
     print(f"CHAPTER: {view.chapter_title}  |  SCENE: {view.scene_id}")
     print("-" * 56)
+    if view.image:
+        print(f"[Image: {view.image}]")
     print(view.text)
     print("-" * 56)
     for disp_idx, (_, btn_text) in enumerate(view.options, 1):
