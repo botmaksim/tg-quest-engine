@@ -676,12 +676,11 @@
         src.options.push(newOpt);
         const oi = src.options.length - 1;
         state.uml.selection = { type: 'edge', sceneId: state.uml.linkSourceId, optIndex: oi, ruleIndex: 0 };
-        state.uml.linkMode = false;
         state.uml.linkSourceId = null;
         updateLinkBtn();
         saveLocal();
         renderUml();
-        setStatus(`Created transition from ${src === p.scenes[state.uml.selection.sceneId] ? state.uml.selection.sceneId : ''} -> ${id}. Edit button & logic in Inspector.`, 'ok');
+        setStatus(`Created transition from ${state.uml.selection.sceneId} -> ${id}. Link Mode stays active (Esc or L to exit).`, 'ok');
         return;
       }
     }
@@ -1270,9 +1269,8 @@
           }
           if (state.board.linkSourceId !== bn.id) {
             p.boardEdges.push({ from: state.board.linkSourceId, to: bn.id, label: 'path' });
-            state.board.linkMode = false;
             state.board.linkSourceId = null;
-            document.getElementById('btnBoardLinkMode').textContent = 'Link Mode: Off';
+            document.getElementById('btnBoardLinkMode').textContent = 'Select Source...';
             saveLocal(); renderBoard();
             return;
           }
