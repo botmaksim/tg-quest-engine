@@ -37,9 +37,16 @@
       <button id="btnValidate" type="button">Проверить</button>
       <button id="btnRunSim" class="primary" type="button">Тест в движке</button>
       <div class="v-sep"></div>
-      <button id="btnImportJson" type="button">Импорт</button>
-      <button id="btnExportJson" type="button">Экспорт JSON</button>
-      <input id="fileImportInput" type="file" accept=".json" style="display:none">
+      <button id="btnImportJson" type="button" title="Импорт JSON квеста, проекта .studio.json или UML (.mmd, .puml)">Импорт JSON / UML</button>
+      <button id="btnExportJson" type="button" title="Экспорт скомпилированного JSON для tg-quest-engine">Экспорт JSON</button>
+      <select id="umlExportSelect" style="width: 155px;" title="Экспортировать UML-диаграмму или проект студии">
+        <option value="">Экспорт UML...</option>
+        <option value="svg">UML Диаграмма (.svg)</option>
+        <option value="mmd">Mermaid UML (.mmd)</option>
+        <option value="puml">PlantUML (.puml)</option>
+        <option value="studio">Проект студии (.studio.json)</option>
+      </select>
+      <input id="fileImportInput" type="file" accept=".json,.mmd,.puml,.txt" style="display:none">
     </div>
   </header>
 

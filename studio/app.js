@@ -1283,6 +1283,256 @@
     return escHtml(s).replace(/"/g, '&quot;');
   }
 
+  function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function exportUmlSvg() {
+    const p = state.project;
+    autoLayoutProject(p);
+    const edges = getAllArchEdges();
+    let maxX = 800, maxY = 600;
+    Object.values(p.layout).forEach((pos) => {
+      maxX = Math.max(maxX, pos.x + 280);
+      maxY = Math.max(maxY, pos.y + 180);
+    });
+
+    const parts = [];
+    parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}">`);
+    parts.push(`<rect width="100%" height="100%" fill="#0f141b"/>`);
+    parts.push(`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/></marker></defs>`);
+
+    p.chapters.forEach((ch) => {
+      const ids = [...ch.scenes, ...Object.keys(p.endings).filter((e) => p.endings[e].chapterId === ch.id)].filter((id) => p.layout[id]);
+      if (!ids.length) return;
+      let minX = Infinity, minY = Infinity, mx = -Infinity, my = -Infinity;
+      ids.forEach((id) => {
+        const pos = p.layout[id];
+        minX = Math.min(minX, pos.x);
+        minY = Math.min(minY, pos.y);
+        mx = Math.max(mx, pos.x + 220);
+        my = Math.max(my, pos.y + 115);
+      });
+      parts.push(`<rect x="${minX - 20}" y="${minY - 34}" width="${mx - minX + 40}" height="${my - minY + 54}" rx="12" fill="rgba(139,92,246,0.05)" stroke="rgba(139,92,246,0.5)" stroke-dasharray="6 4"/>`);
+      parts.push(`<text x="${minX - 8}" y="${minY - 14}" fill="#c4b5fd" font-family="sans-serif" font-size="12" font-weight="700">${escHtml(ch.title)}</text>`);
+    });
+
+    edges.forEach((e) => {
+      const a = p.layout[e.from];
+      const b = p.layout[e.to];
+      if (!a || !b) return;
+      const x1 = a.x + 220, y1 = a.y + 52, x2 = b.x, y2 = b.y + 52;
+      const dx = Math.max(50, Math.abs(x2 - x1) * 0.45);
+      const stroke = e.isEnding ? '#be3b57' : '#4b617d';
+      const dash = e.isEnding ? 'stroke-dasharray="5 4"' : '';
+      parts.push(`<path d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="2" ${dash} marker-end="url(#arr)"/>`);
+    });
+
+    const drawNode = (id, title, body, topColor, bgColor) => {
+      const pos = p.layout[id] || { x: 60, y: 60 };
+      parts.push(`<g transform="translate(${pos.x},${pos.y})">`);
+      parts.push(`<rect width="220" height="106" rx="10" fill="${bgColor}" stroke="#2c3a4c" stroke-width="1.5"/>`);
+      parts.push(`<rect width="220" height="4" rx="2" fill="${topColor}"/>`);
+      parts.push(`<text x="10" y="24" fill="#e6edf5" font-family="sans-serif" font-size="12" font-weight="700">${escHtml(String(title).slice(0, 26))}</text>`);
+      parts.push(`<text x="10" y="48" fill="#93a4b8" font-family="sans-serif" font-size="11">${escHtml(String(body).slice(0, 32))}</text>`);
+      parts.push(`<text x="10" y="92" fill="#64748b" font-family="monospace" font-size="10">${escHtml(id)}</text>`);
+      parts.push(`</g>`);
+    };
+
+    Object.entries(p.scenes).forEach(([sid, sc]) => {
+      const txt = (sc.text && sc.text[0] && sc.text[0].value) || '';
+      drawNode(sid, sid, txt, '#38bdf8', '#161d26');
+    });
+    Object.entries(p.endings).forEach(([eid, e]) => {
+      drawNode(eid, e.ending_title || eid, e.ending || '', e.isVictory ? '#10b981' : '#f43f5e', e.isVictory ? '#13211d' : '#1d1620');
+    });
+
+    parts.push(`</svg>`);
+    downloadTextFile(`${p.questId || 'quest'}_uml.svg`, parts.join('\n'), 'image/svg+xml;charset=utf-8');
+    setStatus('UML-диаграмма экспортирована в SVG.', 'ok');
+  }
+
+  function exportUmlMermaid() {
+    const p = state.project;
+    const lines = ['flowchart LR'];
+    const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_]/g, '_');
+    const escMmd = (s) => String(s || '').replace(/"/g, "'").replace(/\n+/g, ' ').slice(0, 60);
+
+    const assigned = new Set();
+    p.chapters.forEach((ch, idx) => {
+      lines.push(`  subgraph ${safeId(ch.id || `ch_${idx}`)}["${escMmd(ch.title)}"]`);
+      (ch.scenes || []).forEach((sid) => {
+        if (!p.scenes[sid]) return;
+        assigned.add(sid);
+        lines.push(`    ${safeId(sid)}["${escMmd(sid)}"]`);
+      });
+      Object.entries(p.endings).forEach(([eid, e]) => {
+        if (e.chapterId === ch.id) {
+          assigned.add(eid);
+          lines.push(`    ${safeId(eid)}(["${escMmd(e.ending_title || eid)}"])`);
+        }
+      });
+      lines.push('  end');
+    });
+    Object.keys(p.scenes).forEach((sid) => {
+      if (!assigned.has(sid)) lines.push(`  ${safeId(sid)}["${escMmd(sid)}"]`);
+    });
+    Object.entries(p.endings).forEach(([eid, e]) => {
+      if (!assigned.has(eid)) lines.push(`  ${safeId(eid)}(["${escMmd(e.ending_title || eid)}"])`);
+    });
+
+    getAllArchEdges().forEach((e) => {
+      const arrow = e.isEnding ? '-.->' : '-->';
+      lines.push(`  ${safeId(e.from)} ${arrow}|"${escMmd(e.label)}"| ${safeId(e.to)}`);
+    });
+    downloadTextFile(`${p.questId || 'quest'}.mmd`, lines.join('\n'), 'text/plain;charset=utf-8');
+    setStatus('UML-диаграмма экспортирована в Mermaid (.mmd).', 'ok');
+  }
+
+  function exportUmlPlantUml() {
+    const p = state.project;
+    const lines = ['@startuml', `title ${p.name || p.questId || 'Quest UML'}`];
+    const safeId = (id) => String(id).replace(/[^a-zA-Z0-9_]/g, '_');
+    const escPuml = (s) => String(s || '').replace(/"/g, "'").replace(/\n+/g, ' ').slice(0, 60);
+
+    const assigned = new Set();
+    p.chapters.forEach((ch) => {
+      lines.push(`package "${escPuml(ch.title)}" {`);
+      (ch.scenes || []).forEach((sid) => {
+        if (!p.scenes[sid]) return;
+        assigned.add(sid);
+        lines.push(`  state "${escPuml(sid)}" as ${safeId(sid)}`);
+      });
+      Object.entries(p.endings).forEach(([eid, e]) => {
+        if (e.chapterId === ch.id) {
+          assigned.add(eid);
+          lines.push(`  state "${escPuml(e.ending_title || eid)}" as ${safeId(eid)} #${e.isVictory ? '10b981' : 'f43f5e'}`);
+        }
+      });
+      lines.push('}');
+    });
+    Object.keys(p.scenes).forEach((sid) => {
+      if (!assigned.has(sid)) lines.push(`state "${escPuml(sid)}" as ${safeId(sid)}`);
+    });
+    Object.entries(p.endings).forEach(([eid, e]) => {
+      if (!assigned.has(eid)) lines.push(`state "${escPuml(e.ending_title || eid)}" as ${safeId(eid)} #${e.isVictory ? '10b981' : 'f43f5e'}`);
+    });
+
+    getAllArchEdges().forEach((e) => {
+      lines.push(`${safeId(e.from)} --> ${safeId(e.to)} : ${escPuml(e.label)}`);
+    });
+    lines.push('@enduml');
+    downloadTextFile(`${p.questId || 'quest'}.puml`, lines.join('\n'), 'text/plain;charset=utf-8');
+    setStatus('UML-диаграмма экспортирована в PlantUML (.puml).', 'ok');
+  }
+
+  function exportStudioProject() {
+    const payload = {
+      studioFormat: 'tg-quest-studio',
+      version: 1,
+      project: state.project,
+    };
+    downloadTextFile(`${state.project.questId || 'quest'}.studio.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+    setStatus('Проект студии (.studio.json с координатами UML и заметками) экспортирован.', 'ok');
+  }
+
+  function importUmlText(rawText, baseName) {
+    const text = String(rawText || '');
+    const proj = createBlankProject();
+    proj.questId = baseName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'imported_uml';
+    proj.name = baseName || 'Импорт UML';
+    proj.chapters = [];
+    proj.scenes = {};
+    proj.endings = {};
+    proj.layout = {};
+    proj.sketchEdges = [];
+
+    let curChap = { id: 'ch_1', title: 'Глава 1', start_scene: '', scenes: [] };
+    const ensureScene = (id, label = '') => {
+      const clean = id.replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (!proj.scenes[clean] && !proj.endings[clean]) {
+        proj.scenes[clean] = { text: [{ default: true, value: label || clean }], options: [] };
+        if (!curChap.start_scene) curChap.start_scene = clean;
+        if (!curChap.scenes.includes(clean)) curChap.scenes.push(clean);
+      }
+      return clean;
+    };
+
+    const lines = text.split(/\r?\n/);
+    lines.forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('%%') || line.startsWith("'")) return;
+
+      // Mermaid subgraph / PlantUML package
+      let mSub = line.match(/^subgraph\s+([a-zA-Z0-9_-]+)(?:\["(.+?)"\])?/);
+      let mPkg = line.match(/^package\s+"(.+?)"\s*\{?$/);
+      if (mSub || mPkg) {
+        if (curChap.scenes.length) proj.chapters.push(curChap);
+        const cid = mSub ? mSub[1] : `ch_${proj.chapters.length + 1}`;
+        const ctitle = mSub ? (mSub[2] || mSub[1]) : mPkg[1];
+        curChap = { id: cid, title: ctitle, start_scene: '', scenes: [] };
+        return;
+      }
+      if (line === 'end' || line === '}') {
+        if (curChap.scenes.length) {
+          proj.chapters.push(curChap);
+          curChap = { id: `ch_${proj.chapters.length + 1}`, title: `Глава ${proj.chapters.length + 1}`, start_scene: '', scenes: [] };
+        }
+        return;
+      }
+
+      // Ending node in Mermaid (["..."]) or PlantUML (#f43f5e / #10b981)
+      let mEndMmd = line.match(/^([a-zA-Z0-9_-]+)\(\["(.+?)"\]\)$/);
+      if (mEndMmd) {
+        const eid = mEndMmd[1];
+        proj.endings[eid] = { ending_id: eid, ending_title: mEndMmd[2], ending: mEndMmd[2], sticker: '', countable: true, isVictory: false, chapterId: curChap.id };
+        return;
+      }
+      let mStatePuml = line.match(/^state\s+"(.+?)"\s+as\s+([a-zA-Z0-9_-]+)(?:\s+#([0-9a-fA-F]+))?/);
+      if (mStatePuml) {
+        const [, title, sid, color] = mStatePuml;
+        if (color) {
+          proj.endings[sid] = { ending_id: sid, ending_title: title, ending: title, sticker: '', countable: true, isVictory: color.toLowerCase() === '10b981', chapterId: curChap.id };
+        } else {
+          ensureScene(sid, title);
+        }
+        return;
+      }
+
+      // Mermaid edge: A -->|label| B or A -.->|"label"| B or A --> B
+      let mEdgeMmd = line.match(/^([a-zA-Z0-9_-]+)(?:\[.*?\])?\s*(?:-->|-\.->)(?:\|"([^"]*)"\||\|([^|]*)\|)?\s*([a-zA-Z0-9_-]+)/);
+      if (mEdgeMmd) {
+        const from = ensureScene(mEdgeMmd[1]);
+        const to = ensureScene(mEdgeMmd[4]);
+        const lbl = mEdgeMmd[2] || mEdgeMmd[3] || 'Переход';
+        proj.sketchEdges.push({ from, to, label: lbl });
+        return;
+      }
+
+      // PlantUML edge: A --> B : label
+      let mEdgePuml = line.match(/^([a-zA-Z0-9_-]+)\s*-+>\s*([a-zA-Z0-9_-]+)(?:\s*:\s*(.+))?$/);
+      if (mEdgePuml) {
+        const from = ensureScene(mEdgePuml[1]);
+        const to = ensureScene(mEdgePuml[2]);
+        const lbl = mEdgePuml[3] || 'Переход';
+        proj.sketchEdges.push({ from, to, label: lbl });
+      }
+    });
+
+    if (curChap.scenes.length) proj.chapters.push(curChap);
+    if (!Object.keys(proj.scenes).length) {
+      proj.scenes.start = { text: [{ default: true, value: 'Начальная сцена' }], options: [] };
+      proj.chapters = [{ id: 'ch_1', title: 'Глава 1', start_scene: 'start', scenes: ['start'] }];
+    }
+    autoLayoutProject(proj);
+    return proj;
+  }
+
   // ---------- Event Wiring ----------
   function bindEvents() {
     document.getElementById('tabArchitect').onclick = () => switchMode('architect');
@@ -1299,18 +1549,37 @@
 
     document.getElementById('btnExportJson').onclick = () => {
       const compiled = compileToEngineJson(state.project);
-      const blob = new Blob([JSON.stringify(compiled, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${state.project.questId || 'quest'}.json`;
-      a.click();
+      downloadTextFile(`${state.project.questId || 'quest'}.json`, JSON.stringify(compiled, null, 2), 'application/json;charset=utf-8');
+      setStatus('JSON квеста для движка экспортирован.', 'ok');
+    };
+    document.getElementById('umlExportSelect').onchange = (e) => {
+      const val = e.target.value;
+      e.target.value = '';
+      if (val === 'svg') exportUmlSvg();
+      else if (val === 'mmd') exportUmlMermaid();
+      else if (val === 'puml') exportUmlPlantUml();
+      else if (val === 'studio') exportStudioProject();
     };
     document.getElementById('btnImportJson').onclick = () => document.getElementById('fileImportInput').click();
     document.getElementById('fileImportInput').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      const raw = JSON.parse(await file.text());
-      state.project = importQuestJson(file.name.replace(/\.json$/i, ''), raw);
+      const text = await file.text();
+      const base = file.name.replace(/\.(studio\.json|uml\.json|json|mmd|puml|txt)$/i, '');
+      if (/\.(mmd|puml|txt)$/i.test(file.name) || text.trim().startsWith('@startuml') || text.trim().startsWith('flowchart') || text.trim().startsWith('graph ')) {
+        state.project = importUmlText(text, base);
+        setStatus(`Импортирована UML-диаграмма из ${file.name}. Нажмите «В Logic Studio →» для компиляции переходов.`, 'ok');
+      } else {
+        const raw = JSON.parse(text);
+        if (raw && raw.studioFormat === 'tg-quest-studio' && raw.project) {
+          state.project = raw.project;
+          setStatus(`Загружен проект студии "${state.project.name}" с UML-раскладкой.`, 'ok');
+        } else {
+          state.project = importQuestJson(base, raw);
+          setStatus(`Импортирован JSON квеста "${state.project.name}".`, 'ok');
+        }
+      }
+      e.target.value = '';
       saveLocal();
       if (state.mode === 'architect') renderArchitect();
       else renderLogic();
