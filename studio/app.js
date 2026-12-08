@@ -108,7 +108,14 @@
     let autoEndCounter = 1;
     const scenes = {};
     Object.entries(data.scenes || {}).forEach(([sid, sc]) => {
+      const isEndScene = Boolean(sc.is_ending) || sid === 'epilogue';
       scenes[sid] = {
+        ...(isEndScene ? {
+          is_ending: true,
+          is_victory: sc.is_victory !== undefined ? Boolean(sc.is_victory) : /victory|win|epilogue/i.test(`${sid} ${sc.ending_id || ''} ${sc.ending_title || ''}`),
+          ending_id: sc.ending_id || sid,
+          ending_title: sc.ending_title || '',
+        } : {}),
         text: Array.isArray(sc.text) ? sc.text : [{ default: true, value: String(sc.text || '') }],
         options: (sc.options || []).map((opt) => ({
           text: Array.isArray(opt.text) ? opt.text : [{ default: true, value: String(opt.text || 'Continue') }],
@@ -162,6 +169,12 @@
     const outScenes = {};
     Object.entries(proj.scenes).forEach(([sid, sc]) => {
       outScenes[sid] = {
+        ...(sc.is_ending ? {
+          is_ending: true,
+          ...(sc.is_victory !== undefined ? { is_victory: Boolean(sc.is_victory) } : {}),
+          ...(sc.ending_id ? { ending_id: sc.ending_id } : {}),
+          ...(sc.ending_title ? { ending_title: sc.ending_title } : {}),
+        } : {}),
         text: (sc.text || []).map((t) => ({ ...t })),
         options: (sc.options || []).map((opt) => {
           const compiledOpt = { text: (opt.text || []).map((t) => ({ ...t })) };
@@ -370,7 +383,8 @@
       if (q && !sid.toLowerCase().includes(q) && !JSON.stringify(sc.text).toLowerCase().includes(q)) return;
       const item = document.createElement('div');
       item.className = `nav-item ${sel.type === 'scene' && sel.id === sid ? 'active' : ''}`;
-      item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sid)}</span><span class="nav-pill">${(sc.options || []).length}</span>`;
+      const badge = sc.is_ending ? `<span class="nav-pill ${sc.is_victory !== false ? 'win' : 'end'}">${sc.is_victory !== false ? 'Win' : 'End'}</span>` : `<span class="nav-pill">${(sc.options || []).length}</span>`;
+      item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>${badge}`;
       item.onclick = () => { state.uml.selection = { type: 'scene', id: sid }; renderUml(); };
       list.appendChild(item);
     });
@@ -436,7 +450,9 @@
     Object.entries(p.scenes).forEach(([sid, sc]) => {
       const pos = p.layout[sid] || { x: 80, y: 80 };
       const el = document.createElement('div');
-      el.className = `uml-node type-scene ${sel.type === 'scene' && sel.id === sid ? 'selected' : ''}`;
+      const nodeType = sc.is_ending ? (sc.is_victory !== false ? 'type-victory' : 'type-ending') : 'type-scene';
+      const pill = sc.is_ending ? `<span class="nav-pill ${sc.is_victory !== false ? 'win' : 'end'}">${sc.is_victory !== false ? 'Victory' : 'Ending'}</span>` : `<span class="nav-pill">Scene</span>`;
+      el.className = `uml-node ${nodeType} ${sel.type === 'scene' && sel.id === sid ? 'selected' : ''}`;
       el.dataset.id = sid;
       el.style.left = `${pos.x}px`;
       el.style.top = `${pos.y}px`;
@@ -449,8 +465,8 @@
 
       el.innerHTML = `
         <div class="uml-node-hdr">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sid)}</span>
-          <span class="nav-pill">Scene</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sc.ending_title || sid)}</span>
+          ${pill}
         </div>
         <div class="uml-node-body">${escHtml(txt)}</div>
         ${(sc.options || []).length ? `<div class="uml-node-opts">${optChips}${more}</div>` : ''}
