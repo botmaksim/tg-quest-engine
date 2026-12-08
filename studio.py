@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Local Quest Studio server for tg-quest-engine.
-Serves the dual visual authoring tools (Architect UML Sketcher + Logic Studio JSON Compiler)
-and provides live validation, quests/*.json I/O, and QuestEngine playthrough simulation.
+Serves the Interactive UML Quest Studio IDE and provides live validation,
+quests/*.json I/O, visual-only studio_meta/*.json sidecars, sticker catalog APIs,
+and QuestEngine playthrough simulation.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from quest_engine import (
 BASE_DIR = Path(__file__).resolve().parent
 STUDIO_DIR = BASE_DIR / "studio"
 QUESTS_DIR = BASE_DIR / os.getenv("QUESTS_DIR", "quests")
+STUDIO_META_DIR = BASE_DIR / os.getenv("STUDIO_META_DIR", "studio_meta")
 ASSETS_DIR = BASE_DIR / "assets"
 LOCAL_STICKERS_DIR = ASSETS_DIR / "stickers"
 STICKER_CACHE_DIR = BASE_DIR / ".sticker_cache"
@@ -533,6 +535,43 @@ class SimSessionManager:
 SIM_MANAGER = SimSessionManager()
 
 
+def _sanitize_studio_meta(raw: dict[str, Any]) -> dict[str, Any]:
+    """Keep only visual-only Quest Studio fields (never mixed into compiled quest JSON)."""
+    out: dict[str, Any] = {"subgroups": [], "hiddenInfluenceFrom": {}}
+    seen_sg: set[str] = set()
+    for sg in raw.get("subgroups") or []:
+        if not isinstance(sg, dict):
+            continue
+        sg_id = str(sg.get("id") or "").strip()
+        ch_id = str(sg.get("chapterId") or "").strip()
+        title = str(sg.get("title") or "").strip() or sg_id or "Subgroup"
+        if not sg_id or not ch_id or sg_id in seen_sg:
+            continue
+        seen_sg.add(sg_id)
+        scenes = []
+        seen_sc: set[str] = set()
+        for sid in sg.get("scenes") or []:
+            s = str(sid or "").strip()
+            if s and s not in seen_sc:
+                seen_sc.add(s)
+                scenes.append(s)
+        out["subgroups"].append({"id": sg_id, "chapterId": ch_id, "title": title, "scenes": scenes})
+
+    hidden_raw = raw.get("hiddenInfluenceFrom")
+    if isinstance(hidden_raw, dict):
+        out["hiddenInfluenceFrom"] = {str(k).strip(): True for k, v in hidden_raw.items() if v and str(k).strip()}
+
+    layout_raw = raw.get("layout")
+    if isinstance(layout_raw, dict):
+        clean_layout: dict[str, dict[str, int]] = {}
+        for nid, pos in layout_raw.items():
+            if isinstance(pos, dict) and isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
+                clean_layout[str(nid)] = {"x": int(round(pos["x"])), "y": int(round(pos["y"]))}
+        if clean_layout:
+            out["layout"] = clean_layout
+    return out
+
+
 class StudioHandler(BaseHTTPRequestHandler):
     server_version = "QuestStudio/1.0"
 
@@ -594,6 +633,24 @@ class StudioHandler(BaseHTTPRequestHandler):
             if example_path.exists():
                 items.append({"id": "__example__", "name": "Example Quest (template)", "is_example": True})
             self._send_json(HTTPStatus.OK, {"quests": items})
+            return
+
+        if path.startswith("/api/quest-meta/"):
+            qid = unquote(path[len("/api/quest-meta/") :])
+            if not SAFE_ID_RE.match(qid):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid quest ID."})
+                return
+            target = STUDIO_META_DIR / f"{qid}.json"
+            if not target.is_file():
+                self._send_json(HTTPStatus.OK, {"ok": True, "id": qid, "exists": False, "meta": {}})
+                return
+            try:
+                meta = json.loads(target.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict):
+                    meta = {}
+            except Exception:
+                meta = {}
+            self._send_json(HTTPStatus.OK, {"ok": True, "id": qid, "exists": True, "meta": meta})
             return
 
         if path.startswith("/api/quest/"):
@@ -711,6 +768,26 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, res)
             return
 
+        if path.startswith("/api/quest-meta/"):
+            qid = unquote(path[len("/api/quest-meta/") :])
+            if not SAFE_ID_RE.match(qid):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Quest ID may contain only letters, digits, _ and -."})
+                return
+            raw_meta = body.get("meta", body)
+            if not isinstance(raw_meta, dict):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Metadata payload must be an object."})
+                return
+            clean_meta = _sanitize_studio_meta(raw_meta)
+            STUDIO_META_DIR.mkdir(parents=True, exist_ok=True)
+            target = STUDIO_META_DIR / f"{qid}.json"
+            target.write_text(json.dumps(clean_meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            try:
+                saved_rel = str(target.relative_to(BASE_DIR))
+            except ValueError:
+                saved_rel = str(target)
+            self._send_json(HTTPStatus.OK, {"ok": True, "saved": saved_rel, "meta": clean_meta})
+            return
+
         if path.startswith("/api/quest/"):
             qid = unquote(path[len("/api/quest/") :])
             if not SAFE_ID_RE.match(qid):
@@ -721,7 +798,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             QUESTS_DIR.mkdir(parents=True, exist_ok=True)
             target = QUESTS_DIR / f"{qid}.json"
             target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            self._send_json(HTTPStatus.OK, {"saved": str(target.relative_to(BASE_DIR)), "validation": diag})
+            try:
+                saved_rel = str(target.relative_to(BASE_DIR))
+            except ValueError:
+                saved_rel = str(target)
+            self._send_json(HTTPStatus.OK, {"saved": saved_rel, "validation": diag})
             return
 
         if path == "/api/sim/start":

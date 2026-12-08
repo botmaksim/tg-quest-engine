@@ -221,6 +221,192 @@ process.stdout.write(JSON.stringify({
         _, step = self._post("/api/sim/choose", {"session_id": sim["session_id"], "scene_id": "s1", "option_index": 0})
         self.assertEqual(step["sticker"], "assets/bot_avatar.png")
 
+    def test_studio_meta_subgroups_layout_and_flag_hiding(self) -> None:
+        import shutil
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+
+        st_missing, missing_meta = self._get("/api/quest-meta/__nonexistent_test__")
+        self.assertEqual(st_missing, 200)
+        self.assertFalse(missing_meta["exists"])
+        self.assertEqual(missing_meta["meta"], {})
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_meta_dir = Path(tmpdir) / "studio_meta"
+            with patch.object(studio, "STUDIO_META_DIR", tmp_meta_dir):
+                sample_meta = {
+                    "subgroups": [
+                        {"id": "sg_1", "chapterId": "ch1", "title": "Route A", "scenes": ["start", "hallway"]},
+                    ],
+                    "hiddenInfluenceFrom": {"start": True},
+                    "unknown_junk": "ignored",
+                }
+                st_post, post_res = self._post("/api/quest-meta/tmp_quest", {"meta": sample_meta})
+                self.assertEqual(st_post, 200)
+                self.assertTrue(post_res["ok"])
+                self.assertNotIn("unknown_junk", post_res["meta"])
+
+                st_get, get_res = self._get("/api/quest-meta/tmp_quest")
+                self.assertEqual(st_get, 200)
+                self.assertTrue(get_res["exists"])
+                self.assertEqual(get_res["meta"]["subgroups"][0]["title"], "Route A")
+                self.assertEqual(get_res["meta"]["hiddenInfluenceFrom"], {"start": True})
+
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+
+        fpmi_path = ROOT / "quests" / "fpmi_stipendia.json"
+        meta_path = ROOT / "studio_meta" / "fpmi_stipendia.json"
+        target_quest = fpmi_path if fpmi_path.exists() else (ROOT / "quests" / "example_quest.json.example")
+        target_meta = meta_path if (fpmi_path.exists() and meta_path.exists()) else None
+
+        node_script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const appCode = fs.readFileSync(process.argv[1], 'utf8');
+const questRaw = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const metaRaw = process.argv[3] ? JSON.parse(fs.readFileSync(process.argv[3], 'utf8')) : null;
+
+const noop = () => {};
+const makeEl = (depth = 0) => ({
+  style: {}, classList: { toggle: noop, add: noop, remove: noop, contains: () => false },
+  dataset: {},
+  children: depth < 1 ? [0, 1, 2, 3, 4].map(() => makeEl(depth + 1)) : [],
+  addEventListener: noop, appendChild: noop, click: noop,
+  querySelector: () => makeEl(depth + 1), querySelectorAll: () => depth < 1 ? [0, 1, 2, 3].map(() => makeEl(depth + 1)) : [],
+  setAttribute: noop,
+});
+let exportedHtml = '';
+const ctx = {
+  console, Math, JSON, Number, String, Boolean, Array, Object, Set, Map, RegExp, Date, Error, parseInt, parseFloat, encodeURIComponent,
+  URL: { createObjectURL: (b) => { exportedHtml = b._content || ''; return 'blob:1'; }, revokeObjectURL: noop },
+  Blob: class { constructor(parts) { this._content = parts.join(''); } },
+  CSS: { escape: (s) => s },
+  localStorage: { getItem: () => null, setItem: noop },
+  fetch: async () => ({ ok: true, json: async () => ({ quests: [] }) }),
+  DOMParser: class {
+    parseFromString(html) {
+      const m = html.match(/<script id="quest-uml-data" type="application\/json">([\s\S]*?)<\/script>/i);
+      return {
+        getElementById: (id) => (id === 'quest-uml-data' && m ? { textContent: m[1].replace(/<\\\/script/gi, '</script') } : null),
+        querySelectorAll: () => [],
+      };
+    }
+  },
+  document: {
+    getElementById: () => makeEl(),
+    createElement: () => makeEl(),
+    createElementNS: () => makeEl(),
+    querySelector: () => makeEl(),
+    activeElement: { tagName: '' },
+  },
+  addEventListener: noop,
+  setTimeout: noop,
+};
+ctx.window = ctx;
+vm.runInNewContext(appCode, ctx);
+
+const api = ctx.__QUEST_STUDIO_TEST__;
+const proj = api.importQuestJson('testq', questRaw);
+const defaultHiddenKeys = Object.keys(proj.hiddenInfluenceFrom || {});
+
+if (metaRaw) {
+  proj.subgroups = metaRaw.subgroups || [];
+  proj.hiddenInfluenceFrom = metaRaw.hiddenInfluenceFrom || {};
+  proj.layout = {};
+  api.autoLayoutProject(proj);
+}
+
+api.state.project = proj;
+const infAll = api.getFlagInfluenceEdges();
+const compiled = api.compileToEngineJson(proj);
+
+// Assert zero node bounding-box overlaps
+const allIds = [...Object.keys(proj.scenes), ...Object.keys(proj.endings)];
+const boxes = allIds.map((id) => {
+  const pos = proj.layout[id];
+  const h = api.estimateNodeHeight(proj, id);
+  return { id, x1: pos.x, y1: pos.y, x2: pos.x + 245, y2: pos.y + h };
+});
+let nodeOverlaps = [];
+for (let i = 0; i < boxes.length; i++) {
+  for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1) {
+      nodeOverlaps.push([a.id, b.id]);
+    }
+  }
+}
+
+// Assert zero subgroup bounding-box overlaps
+const sgBoxes = [];
+(proj.chapters || []).forEach((ch) => {
+  const chSgs = (proj.subgroups || []).filter((sg) => sg.chapterId === ch.id);
+  const chScenes = (ch.scenes || []).filter((s) => proj.scenes[s]);
+  const chEndings = Object.keys(proj.endings).filter((e) => proj.endings[e].chapterId === ch.id);
+  const { endingsBySg } = api.partitionChapterEndingsBySubgroup(proj, ch, chSgs, chScenes, chEndings);
+  chSgs.forEach((sg) => {
+    const ids = [...(sg.scenes || []), ...(endingsBySg[sg.id] || [])].filter((id) => proj.layout[id]);
+    if (!ids.length) return;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    ids.forEach((id) => {
+      const p = proj.layout[id];
+      x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y);
+      x2 = Math.max(x2, p.x + 245); y2 = Math.max(y2, p.y + api.estimateNodeHeight(proj, id));
+    });
+    sgBoxes.push({ id: sg.id, x1: x1 - 16, y1: y1 - 32, x2: x2 + 16, y2: y2 + 16 });
+  });
+});
+let sgOverlaps = [];
+for (let i = 0; i < sgBoxes.length; i++) {
+  for (let j = i + 1; j < sgBoxes.length; j++) {
+    const a = sgBoxes[i], b = sgBoxes[j];
+    if (a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1) {
+      sgOverlaps.push([a.id, b.id]);
+    }
+  }
+}
+
+// Check HTML export/import preserves subgroups & hiddenInfluenceFrom
+api.exportUmlHtml();
+const reimp = api.importUmlHtml(exportedHtml, 'reimp');
+
+process.stdout.write(JSON.stringify({
+  defaultHiddenKeys,
+  compiledKeys: Object.keys(compiled).sort(),
+  nodeCount: allIds.length,
+  nodeOverlaps,
+  sgCount: sgBoxes.length,
+  sgOverlaps,
+  infCount: infAll.length,
+  hiddenInfCount: infAll.filter((e) => e.hidden).length,
+  maxVarsInBundle: Math.max(0, ...infAll.map((e) => (e.vars || []).length)),
+  reimpSubgroups: (reimp.subgroups || []).length,
+  reimpHiddenKeys: Object.keys(reimp.hiddenInfluenceFrom || {}),
+}));
+"""
+        proc = subprocess.run(
+            ["node", "-e", node_script, str(ROOT / "studio" / "app.js"), str(target_quest), str(target_meta or "")],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode != 0:
+            self.fail(f"Node error:\n{proc.stderr}")
+        out = json.loads(proc.stdout)
+        self.assertGreaterEqual(len(out["defaultHiddenKeys"]), 1)
+        self.assertEqual(out["compiledKeys"], ["chapters", "initial_message", "initial_state", "name", "scenes"])
+        self.assertEqual(out["nodeOverlaps"], [], msg=f"Overlapping nodes: {out['nodeOverlaps'][:5]}")
+        self.assertEqual(out["sgOverlaps"], [], msg=f"Overlapping subgroups: {out['sgOverlaps'][:5]}")
+        if target_meta:
+            self.assertEqual(out["defaultHiddenKeys"], ["P0_0"])
+            self.assertEqual(out["sgCount"], 23)
+            self.assertEqual(out["reimpSubgroups"], 23)
+            self.assertEqual(out["reimpHiddenKeys"], ["P0_0"])
+            self.assertGreater(out["hiddenInfCount"], 0)
+            self.assertGreaterEqual(out["maxVarsInBundle"], 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -59,10 +59,6 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; white-space: nowrap; }
 .brand-badge { width: 28px; height: 28px; border-radius: 8px; background: var(--accent-dim); color: var(--scene); display: grid; place-items: center; border: 1px solid rgba(56,189,248,0.3); }
 
-.mode-tabs { display: flex; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 3px; gap: 3px; flex: none; }
-.mode-tab { border: none; background: transparent; padding: 5px 11px; border-radius: 6px; font-weight: 600; color: var(--muted); white-space: nowrap; }
-.mode-tab.active { background: var(--accent); color: #fff; }
-
 .topbar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
 .v-sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; flex: none; }
 
@@ -71,9 +67,9 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .view-pane { flex: 1; display: none; min-width: 0; min-height: 0; }
 .view-pane.active { display: flex; }
 
-/* Canvas Shared (Tool 1 Storyboard & Tool 2 UML Compiler) */
+/* UML Canvas Workspace */
 .canvas-wrap {
-  flex: 1; position: relative; overflow: hidden;
+  flex: 1; position: relative; overflow: hidden; overflow: clip;
   background-color: var(--bg);
   background-image: radial-gradient(circle, #243040 1px, transparent 1px);
   background-size: 24px 24px;
@@ -96,13 +92,13 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .uml-edge { fill: none; stroke: #4b617d; stroke-width: 2; pointer-events: none; transition: stroke .12s; }
 .uml-edge.to-ending { stroke: #be3b57; stroke-dasharray: 5 4; }
 .uml-edge.to-victory { stroke: #10b981; }
-.uml-edge.sketch { stroke: #f59e0b; stroke-dasharray: 6 4; }
 .uml-edge.selected { stroke: #60a5fa !important; stroke-width: 3.2; filter: drop-shadow(0 0 6px rgba(59,130,246,0.6)); }
 .uml-edge.connected-out { stroke: #38bdf8 !important; stroke-width: 2.8; }
 .uml-edge.connected-in { stroke: #a78bfa !important; stroke-width: 2.8; }
-.uml-edge.influence { stroke: #10b981; stroke-width: 1.8; stroke-dasharray: 4 4; opacity: 0.55; }
-.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.6; opacity: 1; }
-.uml-edge.dimmed { opacity: 0.22; }
+.uml-edge.influence { stroke: #10b981; stroke-width: 1.7; stroke-dasharray: 5 5; opacity: 0.46; }
+.uml-edge.influence.connected { stroke: #34d399 !important; stroke-width: 2.6; stroke-dasharray: 6 4; opacity: 1; filter: drop-shadow(0 0 4px rgba(16,185,129,0.5)); }
+.uml-edge.dimmed { opacity: 0.16; }
+.uml-edge.influence.dimmed { opacity: 0.18; }
 .edge-pill {
   cursor: pointer; pointer-events: all;
 }
@@ -112,16 +108,76 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .edge-pill.dimmed { opacity: 0.35; }
 .edge-pill text { fill: #cbd5e1; font-size: 10.5px; font-family: var(--font); text-anchor: middle; dominant-baseline: central; }
 
-/* Chapter Package Boxes */
+/* Chapter Package Boxes & Visual Route Subgroups */
 .uml-chapter-box {
-  position: absolute; border: 1.5px dashed rgba(139, 92, 246, 0.45); background: rgba(139, 92, 246, 0.04);
-  border-radius: 12px; pointer-events: none;
+  position: absolute; border: 1.5px dashed rgba(139, 92, 246, 0.48); background: rgba(139, 92, 246, 0.035);
+  border-radius: 14px; pointer-events: none;
 }
 .uml-chapter-hdr {
-  padding: 5px 10px; font-size: 11px; font-weight: 700; color: #c4b5fd; text-transform: uppercase; letter-spacing: .04em;
+  padding: 6px 12px; font-size: 11.5px; font-weight: 700; color: #c4b5fd; text-transform: uppercase; letter-spacing: .04em;
   pointer-events: auto; cursor: pointer; display: inline-block;
 }
 .uml-chapter-hdr:hover { text-decoration: underline; }
+
+.uml-subgroup-box {
+  position: absolute;
+  border: 1.5px dashed rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.035);
+  border-radius: 11px;
+  pointer-events: none;
+}
+.uml-subgroup-box[data-tone="1"] { border-color: rgba(16, 185, 129, 0.42); background: rgba(16, 185, 129, 0.035); }
+.uml-subgroup-box[data-tone="2"] { border-color: rgba(245, 158, 11, 0.42); background: rgba(245, 158, 11, 0.035); }
+.uml-subgroup-box[data-tone="3"] { border-color: rgba(244, 63, 94, 0.42); background: rgba(244, 63, 94, 0.035); }
+.uml-subgroup-box[data-tone="4"] { border-color: rgba(168, 85, 247, 0.44); background: rgba(168, 85, 247, 0.04); }
+.uml-subgroup-box[data-tone="5"] { border-color: rgba(99, 102, 241, 0.44); background: rgba(99, 102, 241, 0.04); }
+.uml-subgroup-hdr {
+  padding: 4px 10px;
+  font-size: 10.5px; font-weight: 700;
+  color: #bae6fd;
+  letter-spacing: .03em;
+  pointer-events: auto; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.uml-subgroup-box[data-tone="1"] .uml-subgroup-hdr { color: #6ee7b7; }
+.uml-subgroup-box[data-tone="2"] .uml-subgroup-hdr { color: #fde68a; }
+.uml-subgroup-box[data-tone="3"] .uml-subgroup-hdr { color: #fda4af; }
+.uml-subgroup-box[data-tone="4"] .uml-subgroup-hdr { color: #e9d5ff; }
+.uml-subgroup-box[data-tone="5"] .uml-subgroup-hdr { color: #c7d2fe; }
+.uml-subgroup-hdr:hover { text-decoration: underline; }
+.uml-subgroup-box.selected { border-style: solid; border-width: 2px; filter: brightness(1.12); }
+
+/* Flag mute badge on node cards + accessible inspector checkbox rows */
+.uml-inf-badge {
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+  border-radius: 99px;
+  padding: 1px 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.3;
+  flex: none;
+}
+.uml-inf-badge.muted {
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+.uml-inf-badge:hover { filter: brightness(1.18); }
+
+.chk-row {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-block-size: 32px; cursor: pointer; font-size: 12px; color: var(--text);
+}
+.chk-row input[type="checkbox"] {
+  accent-color: #10b981;
+  inline-size: 15px; block-size: 15px; margin: 0; cursor: pointer; flex: none;
+}
+.chk-row input[type="checkbox"]:focus-visible {
+  outline: 2px solid #34d399; outline-offset: 2px;
+}
 
 /* UML Nodes */
 .uml-node {
@@ -138,8 +194,6 @@ kbd { background: var(--surface-3); border: 1px solid var(--border-hi); border-r
 .uml-node.type-scene { border-top: 3px solid var(--scene); }
 .uml-node.type-ending { border-top: 3px solid var(--ending); background: #1d1620; }
 .uml-node.type-victory { border-top: 3px solid var(--victory); background: #13211d; }
-.uml-node.type-note { border-top: 3px solid var(--note); background: #211c13; width: 230px; }
-.uml-node.type-beat { border-top: 3px solid #a78bfa; background: #1a1626; width: 230px; }
 .uml-node-hdr {
   padding: 7px 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 6px;
   font-weight: 700; font-size: 12px;

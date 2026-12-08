@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quest Studio — Storyboard &amp; Interactive UML Compiler</title>
+  <title>Quest Studio — Interactive UML Editor</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -14,17 +14,6 @@
         <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M6.5 10v2.5h5.5m5.5-2.5v2.5H12v1.5"/></svg>
       </div>
       <span>Quest Studio</span>
-    </div>
-
-    <div class="mode-tabs" role="tablist">
-      <button id="tabBoard" class="mode-tab" type="button" title="Freeform human storyboard, sticky notes &amp; rough paths (never compiled directly)">
-        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-        1. Storyboard &amp; Notes
-      </button>
-      <button id="tabUml" class="mode-tab active" type="button" title="Interactive UML diagram &amp; JSON compiler for tg-quest-engine">
-        <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 10.5 15m5-7.5L13.5 15"/></svg>
-        2. UML Quest Compiler
-      </button>
     </div>
 
     <div class="topbar-actions">
@@ -55,39 +44,7 @@
   </header>
 
   <main class="workspace">
-    <!-- TOOL 1: FREEFORM HUMAN STORYBOARD & NOTES (NON-COMPILED OVERLAY) -->
-    <section id="paneBoard" class="view-pane">
-      <div id="boardCanvasWrap" class="canvas-wrap">
-        <div class="canvas-toolbar">
-          <button id="btnBoardAddBeat" class="sm" type="button">+ Story Beat</button>
-          <button id="btnBoardAddNote" class="sm warn" type="button">+ Sticky Note</button>
-          <button id="btnBoardLinkMode" class="sm" type="button">Link Mode: Off</button>
-          <button id="btnBoardPullUml" class="sm" type="button" title="Import UML nodes as reference cards">Pull UML Snapshot</button>
-          <button id="btnBoardCenter" class="sm" type="button">Center</button>
-        </div>
-        <div id="boardViewport" class="canvas-viewport">
-          <svg id="boardSvg" class="canvas-svg"></svg>
-          <div id="boardNodesLayer"></div>
-        </div>
-        <div class="hotkey-hud">
-          <span><strong>Human Layer</strong> (freeform notes &amp; rough ideas — never compiled directly)</span>
-          <span><kbd>Click</kbd> edit</span>
-          <span><kbd>Del</kbd> delete</span>
-        </div>
-      </div>
-
-      <aside class="inspector-pane" style="width:340px;">
-        <div class="inspector-hdr">
-          <span>Storyboard Inspector</span>
-          <button id="btnBoardPromoteAll" class="sm primary" type="button" title="Convert linked Story Beats into Scenes in UML Compiler">Promote Path &rarr;</button>
-        </div>
-        <div id="boardInspector" class="inspector-body">
-          <div style="color:var(--muted)">Create freeform Story Beats and Sticky Notes to brainstorm routes or leave comments on UML scenes.</div>
-        </div>
-      </aside>
-    </section>
-
-    <!-- TOOL 2: INTERACTIVE UML QUEST COMPILER -->
+    <!-- INTERACTIVE UML QUEST EDITOR -->
     <section id="paneUml" class="view-pane active">
       <aside id="umlNavPane" class="left-mini-nav">
         <div class="left-mini-head">
@@ -107,6 +64,7 @@
           <button id="btnCanvasScene" class="sm" type="button" title="Hotkey: S">+ Scene (S)</button>
           <button id="btnCanvasEnding" class="sm danger" type="button" title="Hotkey: E">+ Ending (E)</button>
           <button id="btnCanvasChapter" class="sm" type="button" title="Hotkey: C">+ Chapter (C)</button>
+          <button id="btnCanvasSubgroup" class="sm" type="button" title="Add visual route subgroup inside selected chapter (Hotkey: G)">+ Subgroup (G)</button>
           <button id="btnCanvasLink" class="sm" type="button" title="Hotkey: L">Link (L)</button>
           <button id="btnCanvasInfluence" class="sm active-tool" type="button" title="Toggle Flag Influence Edges (I)">Influence (I)</button>
           <button id="btnCanvasAutoLayout" class="sm" type="button" title="Hotkey: A">Layout (A)</button>
@@ -173,21 +131,22 @@
     <div class="modal-body">
       <div class="guide-grid">
         <div class="card">
-          <div class="card-hdr"><span>1. Two-Layer Workflow</span></div>
+          <div class="card-hdr"><span>1. Interactive UML &amp; Visual Subgroups</span></div>
           <div>
-            <strong>Tab 1: Storyboard &amp; Notes (Human Layer)</strong><br>
-            Freeform brainstorming canvas. Add <em>Story Beats</em>, <em>Sticky Notes</em>, and rough arrows without worrying about JSON syntax. Only this layer holds personal notes — it is <strong>never</strong> compiled into <code>quests/*.json</code>. Use <strong>Promote &rarr;</strong> to turn any beat or path into real scenes in Tool 2.
+            <strong>Interactive UML Quest Studio</strong><br>
+            Click any <strong>Scene</strong>, <strong>Ending</strong>, <strong>Chapter</strong>, <strong>Subgroup</strong>, or <strong>Transition arrow/pill</strong> directly on the diagram to edit text, choices, stickers, flags, and conditions.
           </div>
           <div>
-            <strong>Tab 2: UML Quest Compiler (Engine Layer)</strong><br>
-            The live interactive UML diagram that compiles to <code>tg-quest-engine</code>. Click any <strong>Scene</strong>, <strong>Ending</strong>, <strong>Chapter header</strong>, or <strong>Transition arrow/pill</strong> directly on the diagram to edit text, choices, flags, and conditions.
+            <strong>Visual Subgroups &amp; Flag Edges</strong><br>
+            Create <strong>Subgroups</strong> inside any chapter to visually group branching routes without touching compiled <code>quests/*.json</code>. Per-scene <strong>Hide outgoing green links</strong> (default on the start scene) keeps noisy day-1 flag setup lines hidden while keeping readable bundle lanes for the rest.
           </div>
         </div>
 
         <div class="card">
           <div class="card-hdr"><span>2. Keyboard Shortcuts (UML Canvas)</span></div>
           <div><kbd>Ctrl+K</kbd> or <kbd>/</kbd> — Command Palette (fuzzy-jump to any scene/ending or action)</div>
-          <div><kbd>S</kbd> / <kbd>E</kbd> / <kbd>C</kbd> — New Scene / Ending / Chapter</div>
+          <div><kbd>S</kbd> / <kbd>E</kbd> / <kbd>C</kbd> / <kbd>G</kbd> — New Scene / Ending / Chapter / Subgroup</div>
+          <div><kbd>I</kbd> — Toggle green Flag Influence edges globally</div>
           <div><kbd>D</kbd> / <kbd>R</kbd> — Duplicate / Rename selected node</div>
           <div><kbd>L</kbd> — Toggle Link Mode (click source scene &rarr; target node)</div>
           <div><kbd>B</kbd> — Toggle left navigator sidebar</div>
