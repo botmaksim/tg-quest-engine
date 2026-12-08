@@ -117,7 +117,7 @@
           ending_title: sc.ending_title || '',
         } : {}),
         text: Array.isArray(sc.text) ? sc.text : [{ default: true, value: String(sc.text || '') }],
-        ...(sc.image ? { image: String(sc.image) } : {}),
+        ...(sc.image ? { image: JSON.parse(JSON.stringify(sc.image)) } : {}),
         options: (sc.options || []).map((opt) => ({
           text: Array.isArray(opt.text) ? opt.text : [{ default: true, value: String(opt.text || 'Continue') }],
           actions: Array.isArray(opt.actions) ? [...opt.actions] : [],
@@ -185,8 +185,12 @@
           compiledOpt.logic = (opt.logic || []).map((rule) => {
             const r = {};
             if (rule.condition) r.condition = rule.condition;
+            if (rule.chance !== undefined) r.chance = rule.chance;
             if (rule.default) r.default = true;
             if (Array.isArray(rule.actions) && rule.actions.length) r.actions = [...rule.actions];
+            if (rule.transition_text) r.transition_text = rule.transition_text;
+            if (rule.message) r.message = rule.message;
+            if (Array.isArray(rule.messages) && rule.messages.length) r.messages = [...rule.messages];
             if (rule.endingRef && proj.endings[rule.endingRef]) {
               const e = proj.endings[rule.endingRef];
               r.ending = e.ending;
@@ -196,6 +200,7 @@
               if (e.image) r.image = e.image;
               if (e.countable === false) r.countable = false;
             } else if (rule.next) {
+              if (rule.image) r.image = rule.image;
               r.next = rule.next;
             }
             return r;
@@ -757,6 +762,16 @@
       };
       delBtn.onclick = () => { opt.logic.splice(li, 1); saveLocal(); renderUml(); };
       rCard.appendChild(row);
+      const trInp = document.createElement('input');
+      trInp.type = 'text';
+      trInp.value = rule.transition_text || '';
+      trInp.placeholder = 'Optional transition message (sent before next scene / chapter)';
+      trInp.oninput = (e) => {
+        const val = e.target.value;
+        if (val) rule.transition_text = val; else delete rule.transition_text;
+        saveLocal();
+      };
+      rCard.appendChild(trInp);
       rulesBox.appendChild(rCard);
     });
 
@@ -1851,6 +1866,9 @@ w.onwheel=e=>{e.preventDefault();z=Math.max(.3,Math.min(2,z*(e.deltaY<0?1.08:.92
     });
   }
 
+  if (typeof window !== 'undefined') {
+    window.__QUEST_STUDIO_TEST__ = { importQuestJson, compileToEngineJson, exportUmlHtml, importUmlHtml, state };
+  }
   loadLocal();
   bindEvents();
   refreshQuestsDropdown();

@@ -93,6 +93,104 @@ class StudioTestSuite(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertTrue(len(resp.read()) > 1000)
 
+    def test_js_roundtrip_quest_json_and_html_uml(self) -> None:
+        import shutil
+        import subprocess
+
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+
+        qfile = ROOT / "quests" / "quest.json"
+        if not qfile.exists():
+            qfile = ROOT / "quests" / "example_quest.json.example"
+        raw_data = json.loads(qfile.read_text(encoding="utf-8"))
+
+        node_script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const appCode = fs.readFileSync(process.argv[1], 'utf8');
+const questRaw = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+
+const noop = () => {};
+const makeEl = (depth = 0) => ({
+  style: {}, classList: { toggle: noop, add: noop, remove: noop, contains: () => false },
+  dataset: {},
+  children: depth < 1 ? [0, 1, 2, 3, 4].map(() => makeEl(depth + 1)) : [],
+  addEventListener: noop, appendChild: noop, click: noop,
+  querySelector: () => makeEl(depth + 1), querySelectorAll: () => depth < 1 ? [0, 1, 2, 3].map(() => makeEl(depth + 1)) : [],
+  setAttribute: noop,
+});
+let exportedHtml = '';
+const ctx = {
+  console, Math, JSON, Number, String, Boolean, Array, Object, Set, Map, RegExp, Date, Error, parseInt, parseFloat, encodeURIComponent,
+  URL: { createObjectURL: (b) => { exportedHtml = b._content || ''; return 'blob:1'; }, revokeObjectURL: noop },
+  Blob: class { constructor(parts) { this._content = parts.join(''); } },
+  CSS: { escape: (s) => s },
+  localStorage: { getItem: () => null, setItem: noop },
+  fetch: async () => ({ ok: true, json: async () => ({ quests: [] }) }),
+  DOMParser: class {
+    parseFromString(html) {
+      const m = html.match(/<script id="quest-uml-data" type="application\/json">([\s\S]*?)<\/script>/i);
+      return {
+        getElementById: (id) => (id === 'quest-uml-data' && m ? { textContent: m[1].replace(/<\\\/script/gi, '</script') } : null),
+        querySelectorAll: () => [],
+      };
+    }
+  },
+  document: {
+    getElementById: () => makeEl(),
+    createElement: () => makeEl(),
+    createElementNS: () => makeEl(),
+    querySelector: () => makeEl(),
+    activeElement: { tagName: '' },
+  },
+  addEventListener: noop,
+  setTimeout: noop,
+};
+ctx.window = ctx;
+vm.runInNewContext(appCode, ctx);
+
+const api = ctx.__QUEST_STUDIO_TEST__;
+const proj = api.importQuestJson('quest', questRaw);
+const compiled = api.compileToEngineJson(proj);
+
+api.state.project = proj;
+api.exportUmlHtml();
+const reimported = api.importUmlHtml(exportedHtml, 'quest_uml');
+const recompiled = api.compileToEngineJson(reimported);
+
+process.stdout.write(JSON.stringify({
+  compiled,
+  recompiled,
+  origLayoutCount: Object.keys(proj.layout).length,
+  reLayoutCount: Object.keys(reimported.layout).length,
+}));
+"""
+        proc = subprocess.run(
+            ["node", "-e", node_script, str(ROOT / "studio" / "app.js"), str(qfile)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            self.fail(f"Node error:\n{proc.stderr}")
+        out = json.loads(proc.stdout)
+        diag1 = studio.validate_quest_payload(out["compiled"])
+        diag2 = studio.validate_quest_payload(out["recompiled"])
+        self.assertTrue(diag1["ok"], msg=diag1)
+        self.assertTrue(diag2["ok"], msg=diag2)
+        self.assertEqual(diag1["endings_count"], diag2["endings_count"])
+        self.assertEqual(out["origLayoutCount"], out["reLayoutCount"])
+
+        if qfile.name == "quest.json":
+            self.assertEqual(diag1["scenes_count"], 20)
+            self.assertEqual(diag1["endings_count"], 36)
+            self.assertEqual(diag1["chapters_count"], 3)
+            self.assertIn("transition_text", out["compiled"]["scenes"]["scene_3_2"]["options"][2]["logic"][0])
+            self.assertTrue(out["compiled"]["scenes"]["epilogue"]["is_ending"])
+            self.assertTrue(out["compiled"]["scenes"]["epilogue"]["is_victory"])
+            self.assertEqual(out["compiled"]["chapters"][1]["start_scene"], "scene_4_choice")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
