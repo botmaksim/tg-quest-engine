@@ -151,15 +151,16 @@ class QuestEngineTestSuite(unittest.TestCase):
         self.assertTrue(r_win.scene_view.ending_unlocked_now)
         self.assertEqual(r_win.scene_view.unlocked_count, 2)
 
-        # Roll back to Chapter 1 via Chapter Manager; verify later chapters CANNOT be jumped forward to!
+        # Jump back to Chapter 1 via Chapter Manager; all previously unlocked chapters remain accessible!
         rb_ch1 = self.engine.rollback_to_chapter(uid, "ch1", "quest")
         self.assertTrue(rb_ch1.success)
         self.assertEqual(rb_ch1.scene_view.scene_id, "scene_1")
         self.assertEqual(self.engine.get_status_summary(uid)["flags_summary"], "initial")
-        fwd_block = self.engine.rollback_to_chapter(uid, "ch3", "quest")
-        self.assertFalse(fwd_block.success)
         chs = self.engine.get_chapters_overview(uid, "quest")
-        self.assertEqual([c["can_rollback"] for c in chs], [True, False, False])
+        self.assertEqual([c["can_rollback"] for c in chs], [True, True, True])
+        fwd_jump = self.engine.rollback_to_chapter(uid, "ch3", "quest")
+        self.assertTrue(fwd_jump.success)
+        self.assertEqual(fwd_jump.scene_view.scene_id, "dress_code")
 
         # Verify endings count remains 2 after restart
         self.engine.restart_quest(uid, "quest", keep_chapters=False)
@@ -469,15 +470,51 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
             self.assertFalse(any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for m in sent_messages if m[2] for b in m[2].buttons))
 
-            # Open /menu, /chapters, and chapter-grouped /endings (with ReplyKeyboardRemove & Continue button)
+            # Open /menu, /save, /load, /chapters, and chapter-grouped /endings
+            tg_mod.register_bot_commands()
             sent_messages.clear()
             tg_mod.cmd_menu(msg)
             self.assertTrue(any(isinstance(m[2], DummyReplyRemove) for m in sent_messages))
             self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "show|settings" for b in m[2].buttons) for m in sent_messages))
+            self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "slot|menu|save" for b in m[2].buttons) for m in sent_messages))
+            self.assertTrue(any(m[2] and any(getattr(b, "callback_data", "") == "slot|menu|load" for b in m[2].buttons) for m in sent_messages))
             self.assertFalse(hasattr(tg_mod, "cmd_clear"))
+            cmd_names = {c.command for c in registered_commands}
+            self.assertIn("/save", cmd_names)
+            self.assertIn("/load", cmd_names)
+            for c in registered_commands:
+                self.assertNotIn("(", c.description)
 
+            # Save slots menu: all 3 slots selectable in save mode, only non-empty selectable in load mode
+            sent_messages.clear()
+            tg_mod.cmd_save(msg)
+            self.assertIn("Слоты сохранений", sent_messages[-1][0])
+            self.assertIn("Слот 1", sent_messages[-1][0])
+            self.assertIn("Пусто", sent_messages[-1][0])
+            self.assertIn("────", sent_messages[-1][0])
+            self.assertEqual(
+                [b.callback_data for b in sent_messages[-1][2].buttons if b.callback_data.startswith("slot|save|")],
+                ["slot|save|1", "slot|save|2", "slot|save|3"],
+            )
+            edited_messages.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="sv1", message=msg, data="slot|save|1"))
+            self.assertIn("...", edited_messages[-1][0])
+            self.assertIn("Глава 1", edited_messages[-1][0])
+
+            edited_markups.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="ldm", message=msg, data="slot|menu|load"))
+            self.assertEqual(
+                [b.callback_data for b in edited_markups[-1].buttons if b.callback_data.startswith("slot|load|")],
+                ["slot|load|1"],
+            )
+            sent_messages.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="ld1", message=msg, data="slot|load|1"))
+            self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
+
+            sent_messages.clear()
             tg_mod.cmd_chapters(msg)
             self.assertTrue(any("Главы" in m[0] for m in sent_messages))
+            self.assertTrue(any("в последний раз" in m[0] for m in sent_messages))
 
             sent_messages.clear()
             tg_mod.cmd_endings(msg)
@@ -661,6 +698,74 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertEqual(eng.get_status_summary(777, "quest")["flags_summary"], "initial")
         finally:
             eng.close()
+
+    def test_latest_entry_chapter_jumps_and_three_save_slots(self) -> None:
+        from quest_engine import extract_slot_preview
+
+        self.assertEqual(extract_slot_preview("Привет, друг! Как дела?"), "Привет...")
+        self.assertEqual(extract_slot_preview("В 19:30 будильник зазвенел."), "В 19:30 будильник зазвенел...")
+
+        uid = 9991
+        self.engine.start_quest(uid, "quest", preserve_progress=False)
+        # Route 1: snooze_count=1 -> Ch2 (scene_4_choice -> mic_1..mic_4) -> Ch3 (dress_code)
+        self.engine.choose_option(uid, "scene_1", 0, "quest")  # snooze_count=1, stays scene_1
+        self.engine.choose_option(uid, "scene_1", 2, "quest")  # scene_2
+        self.engine.choose_option(uid, "scene_2", 1, "quest")  # scene_3_1
+        self.engine.choose_option(uid, "scene_3_1", 2, "quest")  # scene_3_2
+        self.engine.choose_option(uid, "scene_3_2", 2, "quest")  # scene_4_choice (ch2)
+        self.engine.choose_option(uid, "scene_4_choice", 1, "quest")  # mic_1
+        self.engine.choose_option(uid, "mic_1", 2, "quest")  # mic_2
+        self.engine.choose_option(uid, "mic_2", 2, "quest")  # mic_2_maps
+        self.engine.choose_option(uid, "mic_2_maps", 1, "quest")  # mic_3
+        self.engine.choose_option(uid, "mic_3", 1, "quest")  # mic_4
+        self.assertEqual(self.engine.choose_option(uid, "mic_4", 2, "quest").scene_view.scene_id, "dress_code")
+
+        # Save Route 1 ch3 snapshot in Slot 1 BEFORE switching route
+        slot1 = self.engine.save_to_slot(uid, 1, "quest")
+        self.assertIsNotNone(slot1)
+        self.assertEqual(slot1["chapter_num"], 3)
+        self.assertEqual(slot1["scene_id"], "dress_code")
+        self.assertTrue(slot1["preview_text"].endswith("..."))
+
+        # Jump back to ch1 and play Route 2 (no snooze) into ch2
+        self.assertTrue(self.engine.rollback_to_chapter(uid, "ch1", "quest").success)
+        self.engine.choose_option(uid, "scene_1", 2, "quest")  # scene_2 (snooze_count=0)
+        self.engine.choose_option(uid, "scene_2", 1, "quest")  # scene_3_1
+        self.engine.choose_option(uid, "scene_3_1", 2, "quest")  # scene_3_2
+        self.assertEqual(self.engine.choose_option(uid, "scene_3_2", 2, "quest").scene_view.scene_id, "scene_4_choice")
+
+        # Advance to mic_1 in Ch2 Route 2 and save mid-Ch2 into Slot 2
+        self.assertEqual(self.engine.choose_option(uid, "scene_4_choice", 1, "quest").scene_view.scene_id, "mic_1")
+        self.assertIsNotNone(self.engine.save_to_slot(uid, 2, "quest"))
+
+        # Jump back to Ch1 and trigger end_05 (does not re-enter Ch2, so Ch2 snapshot stays Route 2)
+        self.assertTrue(self.engine.rollback_to_chapter(uid, "ch1", "quest").success)
+        self.engine.choose_option(uid, "scene_1", 2, "quest")
+        self.engine.choose_option(uid, "scene_2", 1, "quest")
+        self.assertTrue(self.engine.choose_option(uid, "scene_3_1", 0, "quest").ending_triggered)  # end_05
+
+        # Jump to ch3 (Route 1 unlocked), then jump to ch2 -> lands on Route 2 (latest entry into ch2!)
+        self.assertTrue(self.engine.rollback_to_chapter(uid, "ch3", "quest").success)
+        rb_ch2 = self.engine.rollback_to_chapter(uid, "ch2", "quest")
+        self.assertTrue(rb_ch2.success)
+        self.assertEqual(rb_ch2.scene_view.scene_id, "scene_4_choice")
+        _, rec_after = self.engine._ensure_record(uid, "quest")
+        self.assertEqual(rec_after["state"]["snooze_count"], 0)
+
+        # Loading empty Slot 3 fails cleanly; loading Slot 1 restores snooze_count=1 & ch3 while keeping unlocked_endings
+        self.assertFalse(self.engine.load_from_slot(uid, 3, "quest").success)
+        loaded_1 = self.engine.load_from_slot(uid, 1, "quest")
+        self.assertTrue(loaded_1.success)
+        self.assertEqual(loaded_1.scene_view.scene_id, "dress_code")
+        _, rec_loaded = self.engine._ensure_record(uid, "quest")
+        self.assertEqual(rec_loaded["state"]["snooze_count"], 1)
+        self.assertIn("end_05", rec_loaded["unlocked_endings"])
+
+        # Slots persist across QuestEngine restarts
+        self.engine.close()
+        self.engine = QuestEngine(quests_dir=self.quests_dir, db_path=self.db_path)
+        slots = self.engine.list_save_slots(uid, "quest")
+        self.assertEqual([s["empty"] for s in slots], [False, False, True])
 
 
 if __name__ == "__main__":

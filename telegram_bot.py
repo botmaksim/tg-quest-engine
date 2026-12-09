@@ -8,6 +8,7 @@ import signal
 import sys
 import textwrap
 import threading
+from datetime import datetime
 import telebot
 from dotenv import load_dotenv
 from telebot.types import (
@@ -375,6 +376,12 @@ def send_main_menu(chat_id: int, quest_id: str | None = None, edit_message_id: i
     markup.add(
         InlineKeyboardButton("📖 Главы", callback_data="rb|ch_menu"),
         InlineKeyboardButton("🏆 Концовки", callback_data="end_menu"),
+    )
+    markup.row(
+        InlineKeyboardButton("💾 Сохранить", callback_data="slot|menu|save"),
+        InlineKeyboardButton("📂 Загрузить", callback_data="slot|menu|load"),
+    )
+    markup.add(
         InlineKeyboardButton("⚙️ Настройки", callback_data="show|settings"),
         InlineKeyboardButton("🔄 Начать заново", callback_data="restart"),
     )
@@ -464,7 +471,12 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
         return
 
     markup = InlineKeyboardMarkup(row_width=1)
-    lines = ["📖 <b>Главы</b>", ""]
+    lines = [
+        "📖 <b>Главы</b>",
+        "",
+        "<i>Можно перейти в любую уже открытую главу. В ней сохраняются выборы и состояние с того момента, как ты зашёл в неё в последний раз.</i>",
+        "",
+    ]
     for ch in chapters:
         if ch["can_rollback"]:
             label = f"• {ch['title']}" if ch["is_current"] else ch["title"]
@@ -482,6 +494,69 @@ def send_chapters_menu(chat_id: int, quest_id: str | None = None, edit_message_i
         except telebot.apihelper.ApiTelegramException:
             pass
     _send_html(chat_id, text, reply_markup=markup)
+
+
+def send_slots_menu(
+    chat_id: int,
+    mode: str = "save",
+    quest_id: str | None = None,
+    edit_message_id: int | None = None,
+    notice: str | None = None,
+) -> None:
+    if not edit_message_id:
+        _hide_reply_keyboard(chat_id)
+    qid = quest_id or _ensure_active_quest(chat_id)
+    if not qid:
+        _send_html(chat_id, "Сначала выбери квест через /choose или /start.")
+        return
+
+    clean_mode = "load" if mode == "load" else "save"
+    slots = engine.list_save_slots(chat_id, qid)
+    divider = "────────────────────"
+    lines = ["💾 <b>Слоты сохранений</b>"]
+    if notice:
+        lines.append(f"<i>{_esc(notice)}</i>")
+    lines.append(divider)
+
+    slot_buttons: list[InlineKeyboardButton] = []
+    for s in slots:
+        idx = int(s["slot_index"])
+        lines.append(f"<b>Слот {idx}</b>")
+        if s["empty"]:
+            lines.append("<i>Пусто</i>")
+        else:
+            ts = datetime.fromtimestamp(float(s["saved_at"])).strftime("%H:%M %d.%m.%Y")
+            lines.append(f"<i>{_esc(s['preview_text'])}</i>")
+            lines.append(f"Глава {int(s['chapter_num'])} · {ts}")
+        lines.append(divider)
+
+        if clean_mode == "save":
+            slot_buttons.append(InlineKeyboardButton(f"💾 Слот {idx}", callback_data=f"slot|save|{idx}"))
+        elif not s["empty"]:
+            slot_buttons.append(InlineKeyboardButton(f"📂 Слот {idx}", callback_data=f"slot|load|{idx}"))
+
+    if clean_mode == "save":
+        lines.append("Выбери слот для сохранения текущей сцены:")
+    elif slot_buttons:
+        lines.append("Выбери слот для загрузки:")
+    else:
+        lines.append("<i>Пока нет сохранённых слотов.</i>")
+
+    markup = InlineKeyboardMarkup(row_width=1)
+    if slot_buttons:
+        markup.row(*slot_buttons)
+    markup.add(InlineKeyboardButton("↩️ Меню", callback_data="show|menu"))
+    if engine.get_show_continue(chat_id):
+        markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
+
+    body = "\n".join(lines).strip()
+    if edit_message_id:
+        try:
+            _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
+            return
+        except telebot.apihelper.ApiTelegramException:
+            pass
+    _send_html(chat_id, body, reply_markup=markup)
 
 
 def send_endings_summary(
@@ -721,11 +796,24 @@ def cmd_endings(message):
     send_endings_summary(message.chat.id, chapter_id=None, page=0)
 
 
+@bot.message_handler(commands=["save"])
+def cmd_save(message):
+    _track_incoming(message)
+    send_slots_menu(message.chat.id, mode="save")
+
+
+@bot.message_handler(commands=["load"])
+def cmd_load(message):
+    _track_incoming(message)
+    send_slots_menu(message.chat.id, mode="load")
+
+
 @bot.callback_query_handler(
     func=lambda call: (
         call.data.startswith("start_quest|")
         or call.data.startswith("opt|")
         or call.data.startswith("rb|")
+        or call.data.startswith("slot|")
         or call.data.startswith("end_page|")
         or call.data.startswith("end_ch|")
         or call.data.startswith("end_view|")
@@ -889,6 +977,55 @@ def handle_callback(call):
             _send_html(chat_id, _esc(res.message))
         return
 
+    if data.startswith("slot|"):
+        parts = data.split("|")
+        action = parts[1] if len(parts) > 1 else ""
+        arg = parts[2] if len(parts) > 2 else ""
+        qid = _ensure_active_quest(chat_id)
+        if not qid:
+            _safe_answer(call.id, "Сначала выбери квест.")
+            return
+
+        if action == "menu":
+            _safe_answer(call.id)
+            send_slots_menu(chat_id, mode=arg, quest_id=qid, edit_message_id=msg_id)
+            return
+
+        try:
+            slot_idx = int(arg)
+        except ValueError:
+            _safe_answer(call.id)
+            return
+
+        if action == "save":
+            saved_slot = engine.save_to_slot(chat_id, slot_idx, qid)
+            if saved_slot:
+                _safe_answer(call.id, f"Сохранено в слот {slot_idx}")
+                send_slots_menu(
+                    chat_id,
+                    mode="save",
+                    quest_id=qid,
+                    edit_message_id=msg_id,
+                    notice=f"✅ Сохранено в слот {slot_idx}.",
+                )
+            else:
+                _safe_answer(call.id, "Не удалось сохранить слот.")
+            return
+
+        if action == "load":
+            res = engine.load_from_slot(chat_id, slot_idx, qid)
+            if not res.success:
+                _safe_answer(call.id, res.message)
+                send_slots_menu(chat_id, mode="load", quest_id=qid, edit_message_id=msg_id)
+                return
+            _safe_answer(call.id, f"Загружен слот {slot_idx}")
+            _clear_markup(chat_id, msg_id)
+            send_scene_view(chat_id, res.scene_view, show_chapter_splash=True)
+            return
+
+        _safe_answer(call.id)
+        return
+
     # Legacy inline option support if ever triggered
     parts = data.split("|")
     if len(parts) != 3:
@@ -966,15 +1103,13 @@ def _shutdown_handler(signum, _frame):
     sys.exit(0)
 
 
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, _shutdown_handler)
-    signal.signal(signal.SIGINT, _shutdown_handler)
-
-    print("Setting up bot commands...")
+def register_bot_commands() -> None:
     bot.set_my_commands(
         [
             BotCommand("/start", "Начать"),
             BotCommand("/menu", "Меню"),
+            BotCommand("/save", "Сохранить"),
+            BotCommand("/load", "Загрузить"),
             BotCommand("/chapters", "Главы"),
             BotCommand("/endings", "Концовки"),
             BotCommand("/continue", "Продолжить"),
@@ -982,6 +1117,14 @@ if __name__ == "__main__":
             BotCommand("/settings", "Настройки"),
         ]
     )
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _shutdown_handler)
+    signal.signal(signal.SIGINT, _shutdown_handler)
+
+    print("Setting up bot commands...")
+    register_bot_commands()
     print("Engine is running and ready...")
     try:
         bot.infinity_polling()
