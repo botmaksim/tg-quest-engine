@@ -397,43 +397,49 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
     mode = engine.get_save_mode(chat_id)
     fail_mode = engine.get_fail_mode(chat_id)
     show_cont = engine.get_show_continue(chat_id)
-    modes = [
-        ("full", "💬 Keep full history"),
-        ("endings_only", "🏆 Keep endings"),
-        ("none", "🧹 Don't keep history"),
-    ]
-    fail_modes = {
-        "prompt": "🧭 Choice buttons (From start / Back)",
-        "auto": "⚡ Auto-restart chapter",
+    mode_headers = {
+        "full": "💬 Keep full history",
+        "endings_only": "🏆 Keep endings only",
+        "none": "🧹 Don't keep history",
     }
+    mode_buttons = [
+        ("full", "💬 Full history"),
+        ("endings_only", "🏆 Endings only"),
+        ("none", "🧹 No history"),
+    ]
     markup = InlineKeyboardMarkup(row_width=1)
-    for key, label in modes:
+    for key, btn_label in mode_buttons:
         if key != mode:
-            markup.add(InlineKeyboardButton(label, callback_data=f"set_save|{key}"))
+            markup.add(InlineKeyboardButton(btn_label, callback_data=f"set_save|{key}"))
     if fail_mode == "prompt":
-        markup.add(InlineKeyboardButton("⚡ After fail: auto-restart chapter", callback_data="set_fail|auto"))
+        markup.add(InlineKeyboardButton("Auto-restart on fail", callback_data="set_fail|auto"))
     else:
-        markup.add(InlineKeyboardButton("🧭 After fail: From start / Back", callback_data="set_fail|prompt"))
+        markup.add(InlineKeyboardButton("Fail choice buttons", callback_data="set_fail|prompt"))
     if show_cont:
-        markup.add(InlineKeyboardButton("🚫 Hide Continue button", callback_data="set_cont|0"))
+        markup.add(InlineKeyboardButton("Hide «Continue»", callback_data="set_cont|0"))
     else:
-        markup.add(InlineKeyboardButton("▶️ Show Continue button", callback_data="set_cont|1"))
+        markup.add(InlineKeyboardButton("Show «Continue»", callback_data="set_cont|1"))
     markup.add(InlineKeyboardButton("↩️ Menu", callback_data="show|menu"))
     if show_cont:
         markup.add(InlineKeyboardButton("▶️ Continue", callback_data="resume_quest"))
 
-    cont_state = "Shown in menus" if show_cont else "Hidden from menus"
+    fail_header = (
+        "💀 After fail: «From start» / «Back»"
+        if fail_mode == "prompt"
+        else "⚡ After fail: auto-restart chapter"
+    )
+    cont_header = "▶️ «Continue» button: shown" if show_cont else "🚫 «Continue» button: hidden"
     body = (
         f"⚙️ <b>Settings</b>\n\n"
-        f"💬 <b>Chat history</b> — active: <b>{_esc(dict(modes).get(mode, mode))}</b>\n"
-        f"• <i>Keep full history</i> — keeps every scene message, choice, and ending in chat so you can re-read the whole run.\n"
-        f"• <i>Keep endings</i> — deletes previous scene/choice messages on each step to keep chat clean, while keeping unlocked endings.\n"
-        f"• <i>Don't keep history</i> — deletes previous scenes and clears endings on the next choice or restart (unlocked endings progress is still saved).\n\n"
-        f"💀 <b>After fail</b> — active: <b>{_esc(fail_modes.get(fail_mode, fail_mode))}</b>\n"
-        f"• <i>Choice buttons</i> — pauses on the fail and shows two bottom buttons: «{_esc(FAIL_RESTART_CHAPTER_LABEL)}» (chapter start) and «{_esc(FAIL_BACK_LABEL)}» (right before the fail choice).\n"
-        f"• <i>Auto-restart chapter</i> — immediately rolls back to chapter start after a fail and adds an extra «{_esc(RETURN_TO_FAIL_LABEL)}» button.\n\n"
-        f"▶️ <b>Continue button</b> — active: <b>{cont_state}</b>\n"
-        f"Shows or hides the quick «▶️ Continue» button inside /menu, /chapters, /endings, and Settings."
+        f"<b>{_esc(mode_headers.get(mode, mode))}</b>\n"
+        f"• <i>Full history</i> — scenes, choices, and endings stay in chat.\n"
+        f"• <i>Endings only</i> — older scenes are deleted while endings remain.\n"
+        f"• <i>No history</i> — clears scenes and endings on the next step (progress stays saved).\n\n"
+        f"<b>{_esc(fail_header)}</b>\n"
+        f"• <i>Choice buttons</i> — offers «From start» (chapter start) or «Back» (before the fail).\n"
+        f"• <i>Auto-restart</i> — restarts the chapter right away and shows a return button.\n\n"
+        f"<b>{_esc(cont_header)}</b>\n"
+        f"Quick resume button in menu, chapters, endings, and settings."
     )
     if edit_message_id:
         try:
