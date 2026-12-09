@@ -34,6 +34,8 @@ engine = QuestEngine(
 )
 
 RETURN_TO_FAIL_LABEL = "↩️ Вернуться к провалу"
+FAIL_RESTART_CHAPTER_LABEL = "🔄 С начала"
+FAIL_BACK_LABEL = "↩️ Назад"
 ENDINGS_PER_PAGE = 8
 SCENE_MSG_IDS: dict[int, list[int]] = {}
 ENDING_MSG_IDS: dict[int, list[int]] = {}
@@ -216,7 +218,15 @@ def _ensure_active_quest(chat_id: int) -> str | None:
     return None
 
 
+def _build_fail_prompt_reply_keyboard() -> ReplyKeyboardMarkup:
+    kb = ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+    kb.row(KeyboardButton(FAIL_RESTART_CHAPTER_LABEL), KeyboardButton(FAIL_BACK_LABEL))
+    return kb
+
+
 def _build_scene_reply_keyboard(view: SceneView) -> ReplyKeyboardMarkup:
+    if getattr(view, "pending_fail_choice", False):
+        return _build_fail_prompt_reply_keyboard()
     kb = ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
     for _, btn_text in view.options:
         kb.add(KeyboardButton(wrap_reply_button(btn_text)))
@@ -232,15 +242,17 @@ def _send_media(
     media_type: str = "photo",
     track_kind: str | None = "scene",
     show_placeholder: bool = False,
+    reply_markup=None,
 ) -> None:
     """Send a Telegram photo or sticker from a URL, local file path, or Telegram file_id."""
     ref = str(media_ref or "").strip()
     if not ref:
         return
     sender = bot.send_sticker if media_type == "sticker" else bot.send_photo
+    extra_kwargs = {"reply_markup": reply_markup} if reply_markup is not None else {}
     try:
         if ref.startswith("http://") or ref.startswith("https://"):
-            sent = sender(chat_id, ref)
+            sent = sender(chat_id, ref, **extra_kwargs)
         else:
             candidates = [
                 os.path.abspath(ref),
@@ -250,20 +262,25 @@ def _send_media(
             local_file = next((p for p in candidates if os.path.isfile(p)), None)
             if local_file:
                 with open(local_file, "rb") as fh:
-                    sent = sender(chat_id, fh)
+                    sent = sender(chat_id, fh, **extra_kwargs)
             else:
-                sent = sender(chat_id, ref)
+                sent = sender(chat_id, ref, **extra_kwargs)
         if track_kind:
             _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
     except Exception as exc:
         if show_placeholder:
-            _send_html(chat_id, f"[Sticker placeholder: {_esc(ref)}]", track_kind=track_kind or "scene")
+            _send_html(
+                chat_id,
+                f"[Sticker placeholder: {_esc(ref)}]",
+                reply_markup=reply_markup,
+                track_kind=track_kind or "scene",
+            )
         else:
             print(f"Failed to send {media_type} '{ref}': {exc}")
 
 
-def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene") -> None:
-    _send_media(chat_id, image_ref, media_type="photo", track_kind=track_kind, show_placeholder=False)
+def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene", reply_markup=None) -> None:
+    _send_media(chat_id, image_ref, media_type="photo", track_kind=track_kind, show_placeholder=False, reply_markup=reply_markup)
 
 
 def _send_sticker(
@@ -271,8 +288,16 @@ def _send_sticker(
     sticker_ref: str | None,
     track_kind: str | None = "scene",
     show_placeholder: bool = True,
+    reply_markup=None,
 ) -> None:
-    _send_media(chat_id, sticker_ref, media_type="sticker", track_kind=track_kind, show_placeholder=show_placeholder)
+    _send_media(
+        chat_id,
+        sticker_ref,
+        media_type="sticker",
+        track_kind=track_kind,
+        show_placeholder=show_placeholder,
+        reply_markup=reply_markup,
+    )
 
 
 def send_chapter_splash(chat_id: int, chapter_title: str) -> None:
@@ -288,6 +313,12 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
     if view.missing_scene:
         kb = ReplyKeyboardRemove()
         _send_html(chat_id, "Сцена не найдена.", reply_markup=kb)
+        return
+
+    if getattr(view, "pending_fail_choice", False):
+        kb = _build_fail_prompt_reply_keyboard()
+        prompt = f"💀 {_esc(view.fail_ending_text)}" if getattr(view, "fail_ending_text", "") else "Провал! Выбери действие:"
+        _send_chunked(chat_id, prompt, reply_markup=kb)
         return
 
     if show_chapter_splash:
@@ -306,13 +337,25 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
 
 
 def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
+    fail_kb = _build_fail_prompt_reply_keyboard() if getattr(res, "pending_fail_choice", False) else None
     if getattr(res, "image", None):
         _send_image(chat_id, res.image, track_kind="ending")
 
-    _send_chunked(chat_id, f"💀 {_esc(res.ending_text)}", track_kind="ending")
+    _send_chunked(
+        chat_id,
+        f"💀 {_esc(res.ending_text)}",
+        reply_markup=fail_kb,
+        track_kind="ending",
+    )
 
     if res.sticker:
-        _send_sticker(chat_id, res.sticker, track_kind="ending", show_placeholder=True)
+        _send_sticker(
+            chat_id,
+            res.sticker,
+            track_kind="ending",
+            show_placeholder=True,
+            reply_markup=fail_kb,
+        )
 
     if res.auto_rolled_back_to_chapter and res.scene_view:
         send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
@@ -352,30 +395,46 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
     if not edit_message_id:
         _hide_reply_keyboard(chat_id)
     mode = engine.get_save_mode(chat_id)
+    fail_mode = engine.get_fail_mode(chat_id)
     show_cont = engine.get_show_continue(chat_id)
     modes = [
         ("full", "💬 Сохранять всю историю"),
         ("endings_only", "🏆 Сохранять только концовки"),
         ("none", "🧹 Не сохранять историю"),
     ]
+    fail_modes = {
+        "prompt": "🧭 Выбор кнопками (С начала / Назад)",
+        "auto": "⚡ Сразу в начало главы",
+    }
     markup = InlineKeyboardMarkup(row_width=1)
     for key, label in modes:
-        prefix = "• " if mode == key else ""
-        markup.add(InlineKeyboardButton(f"{prefix}{label}", callback_data=f"set_save|{key}"))
-    markup.row(
-        InlineKeyboardButton(f"{'• ' if show_cont else ''}▶️ Показывать Продолжить", callback_data="set_cont|1"),
-        InlineKeyboardButton(f"{'• ' if not show_cont else ''}🚫 Скрывать Продолжить", callback_data="set_cont|0"),
-    )
+        if key != mode:
+            markup.add(InlineKeyboardButton(label, callback_data=f"set_save|{key}"))
+    if fail_mode == "prompt":
+        markup.add(InlineKeyboardButton("⚡ После провала: сразу в начало главы", callback_data="set_fail|auto"))
+    else:
+        markup.add(InlineKeyboardButton("🧭 После провала: «С начала» / «Назад»", callback_data="set_fail|prompt"))
+    if show_cont:
+        markup.add(InlineKeyboardButton("🚫 Скрывать кнопку «Продолжить»", callback_data="set_cont|0"))
+    else:
+        markup.add(InlineKeyboardButton("▶️ Показывать кнопку «Продолжить»", callback_data="set_cont|1"))
     markup.add(InlineKeyboardButton("↩️ Меню", callback_data="show|menu"))
     if show_cont:
         markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
-    desc = {
-        "full": "Все сообщения сцен, выборы и концовки остаются в чате.",
-        "endings_only": "На каждом шаге удаляет прошлые сцены и выборы, оставляя открытые концовки в чате.",
-        "none": "Удаляет прошлые сообщения, а концовки очищаются после следующего выбора или рестарта.",
-    }.get(mode, "")
-    cont_state = "Показывать в меню" if show_cont else "Скрывать в меню"
-    body = f"⚙️ <b>Настройки</b>\n\nИстория чата: <b>{_esc(dict(modes).get(mode, mode))}</b>\n{_esc(desc)}\n\nКнопка Продолжить: <b>{cont_state}</b>"
+
+    cont_state = "Показывается в меню" if show_cont else "Скрыта в меню"
+    body = (
+        f"⚙️ <b>Настройки</b>\n\n"
+        f"💬 <b>История чата</b> — сейчас: <b>{_esc(dict(modes).get(mode, mode))}</b>\n"
+        f"• <i>Сохранять всю историю</i> — сцены, твои выборы и открытые концовки остаются в чате, удобно перечитывать весь квест.\n"
+        f"• <i>Сохранять только концовки</i> — прошлые сцены и выборы удаляются на каждом шаге, но найденные провалы и финалы остаются в переписке.\n"
+        f"• <i>Не сохранять историю</i> — удаляет прошлые сцены и очищает концовки на следующем выборе или рестарте (счётчик открытых концовок всё равно сохраняется).\n\n"
+        f"💀 <b>Поведение после провала</b> — сейчас: <b>{_esc(fail_modes.get(fail_mode, fail_mode))}</b>\n"
+        f"• <i>Выбор кнопками</i> — после провала снизу появляются две кнопки: «{_esc(FAIL_RESTART_CHAPTER_LABEL)}» (в начало главы) и «{_esc(FAIL_BACK_LABEL)}» (обратно прямо к выбору перед провалом).\n"
+        f"• <i>Сразу в начало главы</i> — после провала сразу запускается новая попытка с начала главы, а внизу добавляется кнопка «{_esc(RETURN_TO_FAIL_LABEL)}».\n\n"
+        f"▶️ <b>Кнопка «Продолжить»</b> — сейчас: <b>{cont_state}</b>\n"
+        f"Показывает или скрывает кнопку «▶️ Продолжить» внутри /menu, /chapters, /endings и настроек."
+    )
     if edit_message_id:
         try:
             _edit_html(chat_id, edit_message_id, body, reply_markup=markup)
@@ -555,7 +614,7 @@ def begin_or_prompt_quest(chat_id: int, quest_id: str) -> None:
     if engine.has_resume_state(chat_id, quest_id):
         view = engine.get_current_view(chat_id, quest_id)
         markup = InlineKeyboardMarkup(row_width=1)
-        markup.add(InlineKeyboardButton("Continue", callback_data="resume_quest"))
+        markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
         if view and view.can_return_to_fail:
             markup.add(InlineKeyboardButton(RETURN_TO_FAIL_LABEL, callback_data="rb|fail"))
         markup.add(
@@ -665,6 +724,7 @@ def cmd_endings(message):
         or call.data.startswith("end_ch|")
         or call.data.startswith("end_view|")
         or call.data.startswith("set_save|")
+        or call.data.startswith("set_fail|")
         or call.data.startswith("set_cont|")
         or call.data in {"restart", "resume_quest", "show|choose", "show|menu", "show|settings", "end_menu"}
     )
@@ -743,6 +803,13 @@ def handle_callback(call):
         _safe_answer(call.id)
         mode = data.split("|", 1)[1]
         engine.set_save_mode(chat_id, mode)
+        send_settings_menu(chat_id, edit_message_id=msg_id)
+        return
+
+    if data.startswith("set_fail|"):
+        _safe_answer(call.id)
+        mode = data.split("|", 1)[1]
+        engine.set_fail_mode(chat_id, mode)
         send_settings_menu(chat_id, edit_message_id=msg_id)
         return
 
@@ -848,16 +915,33 @@ def handle_text_choice(message):
     if not qid:
         return
 
-    if incoming == _norm(RETURN_TO_FAIL_LABEL) or incoming == "Вернуться к провалу":
+    view = engine.get_current_view(chat_id, qid)
+    if not view:
+        return
+
+    if getattr(view, "pending_fail_choice", False):
+        if incoming in {_norm(FAIL_RESTART_CHAPTER_LABEL), "From start", "С начала"}:
+            old_ids = _pop_cleanup_ids(chat_id)
+            res = engine.rollback_to_current_chapter(chat_id, qid)
+            if res.success:
+                send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
+            _delete_msg_ids_async(chat_id, old_ids)
+            return
+        if incoming in {_norm(FAIL_BACK_LABEL), "Back", "Назад"}:
+            old_ids = _pop_cleanup_ids(chat_id)
+            res = engine.rollback_to_fail(chat_id, qid)
+            if res.success:
+                send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
+            _delete_msg_ids_async(chat_id, old_ids)
+            return
+        return
+
+    if view.can_return_to_fail and incoming in {_norm(RETURN_TO_FAIL_LABEL), "Return to fail spot", "Вернуться к провалу"}:
         old_ids = _pop_cleanup_ids(chat_id)
         res = engine.rollback_to_fail(chat_id, qid)
         if res.success:
             send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
         _delete_msg_ids_async(chat_id, old_ids)
-        return
-
-    view = engine.get_current_view(chat_id, qid)
-    if not view:
         return
 
     for real_idx, btn_text in view.options:
