@@ -135,7 +135,8 @@ def extract_slot_preview(raw_text: str, max_len: int = 68) -> str:
     if len(clause) > max_len:
         cut = clause[:max_len].rsplit(" ", 1)[0].strip()
         clause = cut or clause[:max_len].strip()
-    return f"{clause.rstrip('.!?,;:\u2014… ')}..."
+    trimmed = clause.rstrip(".!?,;:\u2014… ")
+    return f"{trimmed}..."
 
 
 def resolve_ending_identity(
