@@ -49,6 +49,7 @@ class QuestEngineTestSuite(unittest.TestCase):
 
     def test_snooze_death_rollback_to_death_spot_preserves_pre_death_counters(self) -> None:
         uid = 1001
+        self.engine.set_fail_mode(uid, "auto")
         self.engine.start_quest(uid, "quest", preserve_progress=False)
 
         for _ in range(4):
@@ -74,6 +75,7 @@ class QuestEngineTestSuite(unittest.TestCase):
 
     def test_full_run_auto_chapter_rollback_no_forward_jump_and_restart_persistence(self) -> None:
         uid = 4242
+        self.engine.set_fail_mode(uid, "auto")
         self.engine.start_quest(uid, "quest", preserve_progress=False)
 
         # Ch1 -> Toilet -> Water -> Eat wallpaper -> Choice
@@ -293,6 +295,8 @@ class QuestEngineTestSuite(unittest.TestCase):
         # 2. Verify telegram_bot.py handlers with lightweight TeleBot stub
         sent_messages: list[tuple[str, str | None, object]] = []
         edited_messages: list[tuple[str, str | None]] = []
+        edited_markups: list[object] = []
+        sticker_markups: list[object] = []
 
         fake_telebot = types.ModuleType("telebot")
         fake_types = types.ModuleType("telebot.types")
@@ -361,11 +365,13 @@ class QuestEngineTestSuite(unittest.TestCase):
                 return types.SimpleNamespace(message_id=msg_seq[0])
             def edit_message_text(self, text, **_kw):
                 edited_messages.append((text, _kw.get("parse_mode")))
+                edited_markups.append(_kw.get("reply_markup"))
             def edit_message_reply_markup(self, *_a, **_kw):
                 pass
             def send_sticker(self, _cid, sticker, **_kw):
                 msg_seq[0] += 1
                 sent_stickers.append(sticker)
+                sticker_markups.append(_kw.get("reply_markup"))
                 return types.SimpleNamespace(message_id=msg_seq[0])
             def send_photo(self, _cid, photo, **_kw):
                 msg_seq[0] += 1
@@ -417,8 +423,11 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(scene_msgs)
             self.assertNotIn("Глава 1:", scene_msgs[-1][0])
 
-            # Choose option 1 ("Выключить будильник" -> end_02) via ReplyKeyboard text
+            # Default fail_mode is "prompt": fail does NOT immediately start new chapter attempt,
+            # instead bottom ReplyKeyboard has only [From start, Back] and NO Return to fail spot button
+            self.assertEqual(tg_mod.engine.get_fail_mode(555), "prompt")
             sent_messages.clear()
+            sticker_markups.clear()
             msg_die = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=11, text="Выключить будильник")
             tg_mod.handle_text_choice(msg_die)
             joined_sent = "\n".join(m[0] for m in sent_messages)
@@ -428,16 +437,37 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertNotIn("Автооткат к началу главы", joined_sent)
             self.assertNotIn("Флаги:", joined_sent)
             self.assertFalse(any("📖 <b>Глава 1: Утро в общаге</b>" == m[0] for m in sent_messages))
-            self.assertTrue(any(m[2] and any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for b in m[2].buttons) for m in sent_messages))
+            last_markup = sent_messages[-1][2]
+            self.assertIsInstance(last_markup, DummyReplyMarkup)
+            self.assertEqual([b.text for b in last_markup.buttons], [tg_mod.FAIL_RESTART_CHAPTER_LABEL, tg_mod.FAIL_BACK_LABEL])
+            self.assertFalse(any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for b in last_markup.buttons))
+            self.assertTrue(any(isinstance(sm, DummyReplyMarkup) for sm in sticker_markups))
 
-            # Click "↩️ Вернуться к провалу" -> silent jump without leaking flags
+            # /continue while on pending fail re-shows the [From start, Back] panel cleanly
             sent_messages.clear()
-            msg_rb = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=12, text=tg_mod.RETURN_TO_FAIL_LABEL)
-            tg_mod.handle_text_choice(msg_rb)
+            tg_mod.cmd_continue(msg)
+            self.assertEqual(
+                [b.text for b in sent_messages[-1][2].buttons],
+                [tg_mod.FAIL_RESTART_CHAPTER_LABEL, tg_mod.FAIL_BACK_LABEL],
+            )
+
+            # Click "Back" -> returns right before fail spot without "Return to fail spot" button
+            sent_messages.clear()
+            msg_back = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=12, text=tg_mod.FAIL_BACK_LABEL)
+            tg_mod.handle_text_choice(msg_back)
             joined_rb = "\n".join(m[0] for m in sent_messages)
             self.assertNotIn("Returned to fail spot", joined_rb)
             self.assertNotIn("Flags:", joined_rb)
             self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
+            self.assertFalse(any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for m in sent_messages if m[2] for b in m[2].buttons))
+
+            # Fail again, then click "From start" -> jumps to chapter start without "Return to fail spot"
+            tg_mod.handle_text_choice(msg_die)
+            sent_messages.clear()
+            msg_restart_ch = types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=13, text=tg_mod.FAIL_RESTART_CHAPTER_LABEL)
+            tg_mod.handle_text_choice(msg_restart_ch)
+            self.assertTrue(any(m[2] and isinstance(m[2], DummyReplyMarkup) for m in sent_messages))
+            self.assertFalse(any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for m in sent_messages if m[2] for b in m[2].buttons))
 
             # Open /menu, /chapters, and chapter-grouped /endings (with ReplyKeyboardRemove & Continue button)
             sent_messages.clear()
@@ -464,15 +494,33 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
             self.assertGreaterEqual(len(sent_stickers), 1)
 
-            # Settings & Chat history modes (endings_only keeps endings, none deletes endings on next choice/restart)
+            # Settings: switch-only dynamic buttons + detailed option descriptions + fail_mode & chat history modes
+            sent_messages.clear()
             tg_mod.cmd_settings(msg)
             self.assertTrue(any("Settings" in m[0] for m in sent_messages))
+            settings_markup = sent_messages[-1][2]
+            settings_cbs = [b.callback_data for b in settings_markup.buttons]
+            self.assertEqual([cb for cb in settings_cbs if cb.startswith("set_save|")], ["set_save|endings_only", "set_save|none"])
+            self.assertEqual([cb for cb in settings_cbs if cb.startswith("set_fail|")], ["set_fail|auto"])
+            self.assertEqual([cb for cb in settings_cbs if cb.startswith("set_cont|")], ["set_cont|0"])
+            self.assertIn("Keep full history", sent_messages[-1][0])
+            self.assertIn("Auto-restart chapter", sent_messages[-1][0])
+
+            edited_messages.clear()
+            edited_markups.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="cf1", message=msg, data="set_fail|auto"))
+            self.assertEqual(tg_mod.engine.get_fail_mode(555), "auto")
+            self.assertEqual([b.callback_data for b in edited_markups[-1].buttons if b.callback_data.startswith("set_fail|")], ["set_fail|prompt"])
+
             tg_mod.handle_callback(types.SimpleNamespace(id="cs1", message=msg, data="show|settings"))
             tg_mod.handle_callback(types.SimpleNamespace(id="cs2", message=msg, data="set_save|endings_only"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "endings_only")
 
-            # Trigger ending in endings_only -> ending tracked in ENDING_MSG_IDS, next choice deletes scene msgs but keeps ending
+            # In auto fail_mode + endings_only -> immediately rolls back with Return to fail spot, keeping ending in chat
+            sent_messages.clear()
             tg_mod.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=201, text="Выключить будильник"))
+            self.assertTrue(any(m[2] and any(b.text == tg_mod.RETURN_TO_FAIL_LABEL for b in m[2].buttons) for m in sent_messages))
+            tg_mod.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=555), message_id=2011, text=tg_mod.RETURN_TO_FAIL_LABEL))
             self.assertGreaterEqual(len(tg_mod.ENDING_MSG_IDS.get(555, [])), 1)
             kept_ending_ids = list(tg_mod.ENDING_MSG_IDS[555])
             deleted_msg_ids.clear()
@@ -493,11 +541,15 @@ class QuestEngineTestSuite(unittest.TestCase):
                 self.assertIn(eid_msg, deleted_msg_ids)
 
             tg_mod.handle_callback(types.SimpleNamespace(id="cs4", message=msg, data="set_save|full"))
+            tg_mod.handle_callback(types.SimpleNamespace(id="cf2", message=msg, data="set_fail|prompt"))
             self.assertEqual(tg_mod.engine.get_save_mode(555), "full")
+            self.assertEqual(tg_mod.engine.get_fail_mode(555), "prompt")
 
-            # Toggle Continue button off -> omitted from /menu, /chapters, /endings; toggle back on
+            # Toggle Continue button off -> omitted from /menu, /chapters, /endings; single toggle flips cleanly
+            edited_markups.clear()
             tg_mod.handle_callback(types.SimpleNamespace(id="sc_off", message=msg, data="set_cont|0"))
             self.assertFalse(tg_mod.engine.get_show_continue(555))
+            self.assertEqual([b.callback_data for b in edited_markups[-1].buttons if b.callback_data.startswith("set_cont|")], ["set_cont|1"])
             sent_messages.clear()
             tg_mod.cmd_menu(msg)
             self.assertFalse(any("resume_quest" == getattr(b, "callback_data", "") for m in sent_messages if m[2] for b in m[2].buttons))
@@ -550,6 +602,66 @@ class QuestEngineTestSuite(unittest.TestCase):
         _, rec = self.engine._ensure_record(888, "quest")
         self.assertEqual(rec["state"]["snooze_count"], 1)
         self.assertEqual(rec["state"]["new_patch_flag"], "ready")
+
+    def test_default_prompt_fail_mode_and_sqlite_migration(self) -> None:
+        import sqlite3
+
+        # 1. Verify legacy user_sessions table without fail_mode column migrates with default 'prompt'
+        legacy_db = os.path.join(self.tmpdir.name, "legacy.db")
+        conn = sqlite3.connect(legacy_db)
+        conn.execute(
+            "CREATE TABLE user_sessions (user_id TEXT PRIMARY KEY, active_quest TEXT, save_mode TEXT NOT NULL DEFAULT 'full', show_continue INTEGER NOT NULL DEFAULT 1, updated_at REAL NOT NULL)"
+        )
+        conn.execute("INSERT INTO user_sessions VALUES ('777', 'quest', 'full', 1, 1.0)")
+        conn.commit()
+        conn.close()
+
+        eng = QuestEngine(quests_dir=self.quests_dir, db_path=legacy_db)
+        try:
+            self.assertEqual(eng.get_fail_mode(777), "prompt")
+            eng.start_quest(777, "quest", preserve_progress=False)
+            eng.choose_option(777, "scene_1", 2, "quest")  # scene_2
+            eng.choose_option(777, "scene_2", 1, "quest")  # scene_3_1
+            fail_res = eng.choose_option(777, "scene_3_1", 0, "quest")  # end_05
+
+            self.assertTrue(fail_res.ending_triggered)
+            self.assertEqual(fail_res.ending_id, "end_05")
+            self.assertFalse(fail_res.auto_rolled_back_to_chapter)
+            self.assertTrue(fail_res.pending_fail_choice)
+            self.assertFalse(fail_res.can_return_to_fail)
+            self.assertTrue(fail_res.scene_view.pending_fail_choice)
+            self.assertEqual(fail_res.scene_view.options, [])
+
+            # Stale scene choice while waiting on fail choice is rejected cleanly
+            stale = eng.choose_option(777, "scene_3_1", 2, "quest")
+            self.assertFalse(stale.valid)
+            self.assertTrue(stale.stale)
+            self.assertTrue(stale.scene_view.pending_fail_choice)
+
+            # Restart engine from disk: pending fail choice persists cleanly
+            eng.close()
+            eng = QuestEngine(quests_dir=self.quests_dir, db_path=legacy_db)
+            resumed = eng.get_current_view(777, "quest")
+            self.assertTrue(resumed.pending_fail_choice)
+            self.assertFalse(resumed.can_return_to_fail)
+
+            # Back -> exact pre-fail scene with NO Return-to-fail button
+            rb_back = eng.rollback_to_fail(777, "quest")
+            self.assertTrue(rb_back.success)
+            self.assertEqual(rb_back.scene_view.scene_id, "scene_3_1")
+            self.assertFalse(rb_back.scene_view.pending_fail_choice)
+            self.assertFalse(rb_back.scene_view.can_return_to_fail)
+
+            # Fail again -> From start -> chapter start (scene_1) with clean flags & NO Return-to-fail
+            eng.choose_option(777, "scene_3_1", 0, "quest")
+            rb_ch = eng.rollback_to_current_chapter(777, "quest")
+            self.assertTrue(rb_ch.success)
+            self.assertEqual(rb_ch.scene_view.scene_id, "scene_1")
+            self.assertFalse(rb_ch.scene_view.pending_fail_choice)
+            self.assertFalse(rb_ch.scene_view.can_return_to_fail)
+            self.assertEqual(eng.get_status_summary(777, "quest")["flags_summary"], "initial")
+        finally:
+            eng.close()
 
 
 if __name__ == "__main__":

@@ -451,6 +451,7 @@ class SimSessionManager:
         qpath.write_text(json.dumps(clean_data, ensure_ascii=False, indent=2), encoding="utf-8")
 
         engine = QuestEngine(quests_dir=str(qdir), db_path=str(Path(tmpdir.name) / "sim.db"))
+        engine.set_fail_mode(1, "auto")
         sid = uuid.uuid4().hex[:12]
         view = engine.start_quest(1, "sim", preserve_progress=False)
         if start_scene and start_scene in clean_data.get("scenes", {}):

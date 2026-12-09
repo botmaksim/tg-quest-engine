@@ -63,6 +63,7 @@ def _handle_chapters_cli(engine: QuestEngine, quest_id: str) -> None:
 def play_console() -> None:
     db_path = os.getenv("QUEST_DB_PATH") or os.path.join(os.getenv("QUEST_DATA_DIR", "data"), "progress.db")
     engine = QuestEngine(quests_dir=os.getenv("QUESTS_DIR", "quests"), db_path=db_path)
+    engine.set_fail_mode(CONSOLE_USER_ID, "auto")
 
     if not engine.quests:
         print("Error: No quests loaded in quests/ directory")
