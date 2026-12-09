@@ -397,43 +397,49 @@ def send_settings_menu(chat_id: int, edit_message_id: int | None = None) -> None
     mode = engine.get_save_mode(chat_id)
     fail_mode = engine.get_fail_mode(chat_id)
     show_cont = engine.get_show_continue(chat_id)
-    modes = [
-        ("full", "💬 Сохранять всю историю"),
-        ("endings_only", "🏆 Сохранять только концовки"),
-        ("none", "🧹 Не сохранять историю"),
-    ]
-    fail_modes = {
-        "prompt": "🧭 Выбор кнопками (С начала / Назад)",
-        "auto": "⚡ Сразу в начало главы",
+    mode_headers = {
+        "full": "💬 Сохранять всю историю",
+        "endings_only": "🏆 Сохранять только концовки",
+        "none": "🧹 Не сохранять историю",
     }
+    mode_buttons = [
+        ("full", "💬 Вся история"),
+        ("endings_only", "🏆 Только концовки"),
+        ("none", "🧹 Не сохранять"),
+    ]
     markup = InlineKeyboardMarkup(row_width=1)
-    for key, label in modes:
+    for key, btn_label in mode_buttons:
         if key != mode:
-            markup.add(InlineKeyboardButton(label, callback_data=f"set_save|{key}"))
+            markup.add(InlineKeyboardButton(btn_label, callback_data=f"set_save|{key}"))
     if fail_mode == "prompt":
-        markup.add(InlineKeyboardButton("⚡ После провала: сразу в начало главы", callback_data="set_fail|auto"))
+        markup.add(InlineKeyboardButton("Автооткат после провала", callback_data="set_fail|auto"))
     else:
-        markup.add(InlineKeyboardButton("🧭 После провала: «С начала» / «Назад»", callback_data="set_fail|prompt"))
+        markup.add(InlineKeyboardButton("Кнопки после провала", callback_data="set_fail|prompt"))
     if show_cont:
-        markup.add(InlineKeyboardButton("🚫 Скрывать кнопку «Продолжить»", callback_data="set_cont|0"))
+        markup.add(InlineKeyboardButton("Скрыть «Продолжить»", callback_data="set_cont|0"))
     else:
-        markup.add(InlineKeyboardButton("▶️ Показывать кнопку «Продолжить»", callback_data="set_cont|1"))
+        markup.add(InlineKeyboardButton("Показать «Продолжить»", callback_data="set_cont|1"))
     markup.add(InlineKeyboardButton("↩️ Меню", callback_data="show|menu"))
     if show_cont:
         markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
 
-    cont_state = "Показывается в меню" if show_cont else "Скрыта в меню"
+    fail_header = (
+        "💀 После провала: кнопки «С начала» и «Назад»"
+        if fail_mode == "prompt"
+        else "⚡ После провала: автооткат в начало главы"
+    )
+    cont_header = "▶️ Кнопка «Продолжить»: включена" if show_cont else "🚫 Кнопка «Продолжить»: скрыта"
     body = (
         f"⚙️ <b>Настройки</b>\n\n"
-        f"💬 <b>История чата</b> — сейчас: <b>{_esc(dict(modes).get(mode, mode))}</b>\n"
-        f"• <i>Сохранять всю историю</i> — сцены, твои выборы и открытые концовки остаются в чате, удобно перечитывать весь квест.\n"
-        f"• <i>Сохранять только концовки</i> — прошлые сцены и выборы удаляются на каждом шаге, но найденные провалы и финалы остаются в переписке.\n"
-        f"• <i>Не сохранять историю</i> — удаляет прошлые сцены и очищает концовки на следующем выборе или рестарте (счётчик открытых концовок всё равно сохраняется).\n\n"
-        f"💀 <b>Поведение после провала</b> — сейчас: <b>{_esc(fail_modes.get(fail_mode, fail_mode))}</b>\n"
-        f"• <i>Выбор кнопками</i> — после провала снизу появляются две кнопки: «{_esc(FAIL_RESTART_CHAPTER_LABEL)}» (в начало главы) и «{_esc(FAIL_BACK_LABEL)}» (обратно прямо к выбору перед провалом).\n"
-        f"• <i>Сразу в начало главы</i> — после провала сразу запускается новая попытка с начала главы, а внизу добавляется кнопка «{_esc(RETURN_TO_FAIL_LABEL)}».\n\n"
-        f"▶️ <b>Кнопка «Продолжить»</b> — сейчас: <b>{cont_state}</b>\n"
-        f"Показывает или скрывает кнопку «▶️ Продолжить» внутри /menu, /chapters, /endings и настроек."
+        f"<b>{_esc(mode_headers.get(mode, mode))}</b>\n"
+        f"• <i>Вся история</i> — сцены, выборы и концовки остаются в переписке.\n"
+        f"• <i>Только концовки</i> — старые сцены удаляются на каждом шаге, в чате остаются только финалы.\n"
+        f"• <i>Не сохранять</i> — очищает сцены и концовки на следующем шаге (прогресс сохраняется).\n\n"
+        f"<b>{_esc(fail_header)}</b>\n"
+        f"• <i>С кнопками</i> — после фейла даёт «С начала» (в начало главы) или «Назад» (перед фейлом).\n"
+        f"• <i>Автооткат</i> — сразу кидает в начало главы и добавляет кнопку возврата к провалу.\n\n"
+        f"<b>{_esc(cont_header)}</b>\n"
+        f"Быстрый возврат в игру из меню, глав, концовок и настроек."
     )
     if edit_message_id:
         try:

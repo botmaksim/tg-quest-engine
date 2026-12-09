@@ -504,7 +504,7 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertEqual([cb for cb in settings_cbs if cb.startswith("set_fail|")], ["set_fail|auto"])
             self.assertEqual([cb for cb in settings_cbs if cb.startswith("set_cont|")], ["set_cont|0"])
             self.assertIn("Сохранять всю историю", sent_messages[-1][0])
-            self.assertIn("Сразу в начало главы", sent_messages[-1][0])
+            self.assertIn("Автооткат", sent_messages[-1][0])
 
             edited_messages.clear()
             edited_markups.clear()
