@@ -123,6 +123,21 @@ def extract_ending_title(ending_text: str) -> str:
     return lines[0][:100]
 
 
+def extract_slot_preview(raw_text: str, max_len: int = 68) -> str:
+    """Extracts the first clause/sentence of a scene up to punctuation followed by '...'."""
+    cleaned = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    if not cleaned:
+        return "..."
+    match = re.search(r"[.!?,;:\u2014](?!\d)", cleaned)
+    clause = cleaned[: match.start()].strip() if match else cleaned
+    if not clause:
+        clause = cleaned
+    if len(clause) > max_len:
+        cut = clause[:max_len].rsplit(" ", 1)[0].strip()
+        clause = cut or clause[:max_len].strip()
+    return f"{clause.rstrip('.!?,;:\u2014… ')}..."
+
+
 def resolve_ending_identity(
     ending_text: str,
     explicit_id: str | None = None,
@@ -424,6 +439,27 @@ class ProgressStore:
                 )
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS save_slots (
+                    user_id TEXT NOT NULL,
+                    quest_id TEXT NOT NULL,
+                    slot_index INTEGER NOT NULL,
+                    scene_id TEXT NOT NULL,
+                    chapter_id TEXT NOT NULL,
+                    chapter_num INTEGER NOT NULL,
+                    chapter_title TEXT NOT NULL,
+                    preview_text TEXT NOT NULL,
+                    state_json TEXT NOT NULL,
+                    step_history_json TEXT NOT NULL,
+                    chapter_snapshots_json TEXT NOT NULL,
+                    choice_history_json TEXT NOT NULL,
+                    last_ending_json TEXT,
+                    saved_at REAL NOT NULL,
+                    PRIMARY KEY (user_id, quest_id, slot_index)
+                )
+                """
+            )
             self._conn.commit()
 
     def get_save_mode(self, user_id: str) -> str:
@@ -569,6 +605,113 @@ class ProgressStore:
                 ),
             )
             self._conn.commit()
+
+    def list_save_slots(self, user_id: str, quest_id: str) -> dict[int, dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT slot_index, scene_id, chapter_id, chapter_num, chapter_title, preview_text, saved_at FROM save_slots WHERE user_id = ? AND quest_id = ?",
+                (str(user_id), quest_id),
+            ).fetchall()
+            return {
+                int(r["slot_index"]): {
+                    "slot_index": int(r["slot_index"]),
+                    "scene_id": r["scene_id"],
+                    "chapter_id": r["chapter_id"],
+                    "chapter_num": int(r["chapter_num"]),
+                    "chapter_title": r["chapter_title"],
+                    "preview_text": r["preview_text"],
+                    "saved_at": float(r["saved_at"]),
+                }
+                for r in rows
+            }
+
+    def save_slot(
+        self,
+        user_id: str,
+        quest_id: str,
+        slot_index: int,
+        *,
+        scene_id: str,
+        chapter_id: str,
+        chapter_num: int,
+        chapter_title: str,
+        preview_text: str,
+        record: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO save_slots (
+                    user_id, quest_id, slot_index, scene_id, chapter_id,
+                    chapter_num, chapter_title, preview_text, state_json,
+                    step_history_json, chapter_snapshots_json, choice_history_json,
+                    last_ending_json, saved_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, quest_id, slot_index) DO UPDATE SET
+                    scene_id = excluded.scene_id,
+                    chapter_id = excluded.chapter_id,
+                    chapter_num = excluded.chapter_num,
+                    chapter_title = excluded.chapter_title,
+                    preview_text = excluded.preview_text,
+                    state_json = excluded.state_json,
+                    step_history_json = excluded.step_history_json,
+                    chapter_snapshots_json = excluded.chapter_snapshots_json,
+                    choice_history_json = excluded.choice_history_json,
+                    last_ending_json = excluded.last_ending_json,
+                    saved_at = excluded.saved_at
+                """,
+                (
+                    str(user_id),
+                    quest_id,
+                    int(slot_index),
+                    scene_id,
+                    chapter_id,
+                    int(chapter_num),
+                    chapter_title,
+                    preview_text,
+                    json.dumps(encode_state(record["state"]), ensure_ascii=False),
+                    json.dumps(record["step_history"], ensure_ascii=False),
+                    json.dumps(record["chapter_snapshots"], ensure_ascii=False),
+                    json.dumps(record["choice_history"], ensure_ascii=False),
+                    json.dumps(record["last_ending"], ensure_ascii=False) if record.get("last_ending") else None,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return {
+            "slot_index": int(slot_index),
+            "scene_id": scene_id,
+            "chapter_id": chapter_id,
+            "chapter_num": int(chapter_num),
+            "chapter_title": chapter_title,
+            "preview_text": preview_text,
+            "saved_at": now,
+        }
+
+    def load_slot(self, user_id: str, quest_id: str, slot_index: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM save_slots WHERE user_id = ? AND quest_id = ? AND slot_index = ?",
+                (str(user_id), quest_id, int(slot_index)),
+            ).fetchone()
+            if not row:
+                return None
+            return {
+                "slot_index": int(row["slot_index"]),
+                "scene_id": row["scene_id"],
+                "chapter_id": row["chapter_id"],
+                "chapter_num": int(row["chapter_num"]),
+                "chapter_title": row["chapter_title"],
+                "preview_text": row["preview_text"],
+                "state": decode_state(json.loads(row["state_json"])),
+                "step_history": json.loads(row["step_history_json"]),
+                "chapter_snapshots": json.loads(row["chapter_snapshots_json"]),
+                "choice_history": json.loads(row["choice_history_json"]),
+                "last_ending": json.loads(row["last_ending_json"]) if row["last_ending_json"] else None,
+                "saved_at": float(row["saved_at"]),
+            }
 
     def checkpoint(self) -> None:
         """Flushes SQLite WAL changes safely to the main database file."""
@@ -1240,7 +1383,7 @@ class QuestEngine:
         )
 
     def rollback_to_chapter(self, user_id: str | int, chapter_id: str, quest_id: str | None = None) -> RollbackResult:
-        """Restores state, choices, and flags at entry of target chapter (rollback only, forward disallowed)."""
+        """Restores state, choices, and flags from the latest entry snapshot of any unlocked chapter."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1252,20 +1395,10 @@ class QuestEngine:
         if not target_ch or not snap:
             return RollbackResult(success=False, message="This chapter is not unlocked in your saves yet.")
 
-        cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
-        cur_ch = qdef.chapter_for_scene(cur_scene)
-        if target_ch["order"] > cur_ch["order"]:
-            return RollbackResult(success=False, message="Cannot jump forward across chapters — only rolling back is allowed.")
-
         rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(snap["state"])), qdef.data.get("initial_state", {}))
         rec["state"]["scene"] = snap["entry_scene"]
         rec["choice_history"] = list(snap.get("choices", []))
         rec["step_history"] = list(snap.get("step_history", []))
-        # Prune any chapters strictly after target_ch so player cannot jump forward again
-        rec["chapter_snapshots"] = {
-            cid: s for cid, s in rec["chapter_snapshots"].items()
-            if s.get("chapter_order", 0) <= target_ch["order"]
-        }
         rec["is_finished"] = False
         rec["last_ending"] = None
         self._save_record(uid, qid, rec)
@@ -1274,7 +1407,7 @@ class QuestEngine:
         flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
         return RollbackResult(
             success=True,
-            message=f"Rolled back to chapter «{snap['title']}» (entry: {snap['entry_scene']}).",
+            message=f"Switched to chapter «{snap['title']}» (entry: {snap['entry_scene']}).",
             restored_flags_summary=flags_txt,
             scene_view=view,
         )
@@ -1296,7 +1429,7 @@ class QuestEngine:
         return self.rollback_to_chapter(uid, ch_id, qid)
 
     def get_chapters_overview(self, user_id: str | int, quest_id: str | None = None) -> list[dict[str, Any]]:
-        """Returns chronological chapters; only current and earlier unlocked chapters allow rollback."""
+        """Returns chronological chapters; any previously unlocked chapter allows jumping to its latest-entry snapshot."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1313,7 +1446,7 @@ class QuestEngine:
             if snap:
                 snap_state = decode_state(snap["state"])
                 flags_summary = summarize_flags(snap_state, qdef.data.get("initial_state"))
-            can_rollback = (snap is not None) and (ch["order"] <= cur_ch["order"])
+            can_rollback = snap is not None
             items.append(
                 {
                     "id": ch["id"],
@@ -1327,6 +1460,83 @@ class QuestEngine:
                 }
             )
         return items
+
+    def list_save_slots(self, user_id: str | int, quest_id: str | None = None) -> list[dict[str, Any]]:
+        """Returns slots 1..3 metadata for the active/specified quest."""
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return []
+        saved = self.store.list_save_slots(uid, qid)
+        out: list[dict[str, Any]] = []
+        for idx in (1, 2, 3):
+            entry = saved.get(idx)
+            out.append(
+                {
+                    "slot_index": idx,
+                    "empty": entry is None,
+                    **(entry or {}),
+                }
+            )
+        return out
+
+    def save_to_slot(self, user_id: str | int, slot_index: int, quest_id: str | None = None) -> dict[str, Any] | None:
+        """Saves current quest state into slot 1..3 for this user+quest."""
+        if slot_index not in (1, 2, 3):
+            return None
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return None
+
+        qdef, rec = self._ensure_record(uid, qid)
+        view = self.get_current_view(uid, qid)
+        scene_id = view.scene_id if view else str(rec["state"].get("scene") or "scene_1")
+        ch = qdef.chapter_for_scene(scene_id)
+        raw_text = (view.fail_ending_text if (view and view.pending_fail_choice and view.fail_ending_text) else (view.text if view else ""))
+        preview = extract_slot_preview(raw_text)
+        return self.store.save_slot(
+            uid,
+            qid,
+            slot_index,
+            scene_id=scene_id,
+            chapter_id=ch["id"],
+            chapter_num=int(ch["order"]) + 1,
+            chapter_title=ch["title"],
+            preview_text=preview,
+            record=rec,
+        )
+
+    def load_from_slot(self, user_id: str | int, slot_index: int, quest_id: str | None = None) -> RollbackResult:
+        """Loads saved progress from slot 1..3 while preserving unlocked endings."""
+        if slot_index not in (1, 2, 3):
+            return RollbackResult(success=False, message="Invalid slot.")
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return RollbackResult(success=False, message="Quest not found.")
+
+        qdef, rec = self._ensure_record(uid, qid)
+        slot = self.store.load_slot(uid, qid, slot_index)
+        if not slot:
+            return RollbackResult(success=False, message="This save slot is empty.")
+
+        rec["state"] = self._hydrate_state(copy.deepcopy(slot["state"]), qdef.data.get("initial_state", {}))
+        rec["step_history"] = list(slot.get("step_history", []))
+        rec["chapter_snapshots"] = copy.deepcopy(slot.get("chapter_snapshots", {}))
+        rec["choice_history"] = list(slot.get("choice_history", []))
+        rec["last_ending"] = copy.deepcopy(slot.get("last_ending"))
+        rec["is_finished"] = False
+        self._save_record(uid, qid, rec)
+
+        view = self.get_current_view(uid, qid)
+        flags_txt = summarize_flags(rec["state"], qdef.data.get("initial_state"))
+        return RollbackResult(
+            success=True,
+            message=f"Loaded save slot {slot_index} (chapter {slot['chapter_num']}).",
+            restored_flags_summary=flags_txt,
+            scene_view=view,
+        )
 
     def get_endings_overview(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any] | None:
         uid = str(user_id)
