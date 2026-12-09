@@ -1104,29 +1104,33 @@ def _shutdown_handler(signum, _frame):
 
 
 def register_bot_commands() -> None:
-    bot.set_my_commands(
-        [
-            BotCommand("/start", "Start game"),
-            BotCommand("/menu", "Menu"),
-            BotCommand("/save", "Save"),
-            BotCommand("/load", "Load"),
-            BotCommand("/chapters", "Chapters"),
-            BotCommand("/endings", "Endings"),
-            BotCommand("/continue", "Continue"),
-            BotCommand("/choose", "Choose quest"),
-            BotCommand("/settings", "Settings"),
-        ]
-    )
+    try:
+        bot.set_my_commands(
+            [
+                BotCommand("/start", "Start game"),
+                BotCommand("/menu", "Menu"),
+                BotCommand("/save", "Save"),
+                BotCommand("/load", "Load"),
+                BotCommand("/chapters", "Chapters"),
+                BotCommand("/endings", "Endings"),
+                BotCommand("/continue", "Continue"),
+                BotCommand("/choose", "Choose quest"),
+                BotCommand("/settings", "Settings"),
+            ]
+        )
+        print("Bot commands updated.", flush=True)
+    except Exception as exc:
+        print(f"Warning: failed to set bot commands: {exc}", flush=True)
 
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _shutdown_handler)
     signal.signal(signal.SIGINT, _shutdown_handler)
 
-    print("Setting up bot commands...")
-    register_bot_commands()
-    print("Engine is running and ready...")
+    print("Setting up bot commands...", flush=True)
+    threading.Thread(target=register_bot_commands, daemon=True).start()
+    print("Engine is running and ready...", flush=True)
     try:
-        bot.infinity_polling()
+        bot.infinity_polling(timeout=20, long_polling_timeout=20)
     finally:
         engine.close()
