@@ -393,6 +393,7 @@ class ProgressStore:
                     active_quest TEXT,
                     save_mode TEXT NOT NULL DEFAULT 'full',
                     show_continue INTEGER NOT NULL DEFAULT 1,
+                    fail_mode TEXT NOT NULL DEFAULT 'prompt',
                     updated_at REAL NOT NULL
                 )
                 """
@@ -400,6 +401,7 @@ class ProgressStore:
             for alter_sql in (
                 "ALTER TABLE user_sessions ADD COLUMN save_mode TEXT NOT NULL DEFAULT 'full'",
                 "ALTER TABLE user_sessions ADD COLUMN show_continue INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE user_sessions ADD COLUMN fail_mode TEXT NOT NULL DEFAULT 'prompt'",
             ):
                 try:
                     self._conn.execute(alter_sql)
@@ -467,6 +469,29 @@ class ProgressStore:
                     updated_at = excluded.updated_at
                 """,
                 (str(user_id), 1 if show else 0, time.time()),
+            )
+            self._conn.commit()
+
+    def get_fail_mode(self, user_id: str) -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT fail_mode FROM user_sessions WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+            return row["fail_mode"] if row and row["fail_mode"] in {"prompt", "auto"} else "prompt"
+
+    def set_fail_mode(self, user_id: str, mode: str) -> None:
+        clean = mode if mode in {"prompt", "auto"} else "prompt"
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO user_sessions (user_id, active_quest, fail_mode, updated_at)
+                VALUES (?, NULL, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    fail_mode = excluded.fail_mode,
+                    updated_at = excluded.updated_at
+                """,
+                (str(user_id), clean, time.time()),
             )
             self._conn.commit()
 
@@ -578,6 +603,9 @@ class SceneView:
     can_step_back: bool = False
     can_return_to_fail: bool = False
     fail_scene_id: str = ""
+    pending_fail_choice: bool = False
+    fail_ending_text: str = ""
+    fail_ending_title: str = ""
     missing_scene: bool = False
     messages: list[str] = field(default_factory=list)
     image: str | None = None
@@ -603,6 +631,7 @@ class ChoiceResult:
     died_in_chapter_id: str = ""
     died_in_chapter_title: str = ""
     auto_rolled_back_to_chapter: bool = False
+    pending_fail_choice: bool = False
     can_step_back: bool = False
     can_return_to_fail: bool = False
     fail_scene_id: str = ""
@@ -662,6 +691,15 @@ class QuestEngine:
     def set_show_continue(self, user_id: str | int, show: bool) -> bool:
         self.store.set_show_continue(str(user_id), bool(show))
         return bool(show)
+
+    def get_fail_mode(self, user_id: str | int) -> str:
+        return self.store.get_fail_mode(str(user_id))
+
+    def set_fail_mode(self, user_id: str | int, mode: str) -> str:
+        uid = str(user_id)
+        clean = mode if mode in {"prompt", "auto"} else "prompt"
+        self.store.set_fail_mode(uid, clean)
+        return clean
 
     def _load_record(self, uid: str, quest_id: str) -> dict[str, Any] | None:
         return self.store.load_progress(uid, quest_id)
@@ -813,6 +851,29 @@ class QuestEngine:
         scenes = qdef.data.get("scenes", {})
         ch = qdef.chapter_for_scene(scene_id)
         fail_rec = rec.get("last_ending")
+        pending_fail = bool(isinstance(fail_rec, dict) and fail_rec.get("pending_choice"))
+        if pending_fail:
+            fail_ch_id = str(fail_rec.get("chapter_id") or ch["id"])
+            fail_ch_title = str(fail_rec.get("chapter_title") or ch["title"])
+            return SceneView(
+                quest_id=qid,
+                quest_title=qdef.title,
+                scene_id=str(fail_rec.get("scene_id") or scene_id),
+                chapter_id=fail_ch_id,
+                chapter_title=fail_ch_title,
+                text="",
+                options=[],
+                unlocked_count=len(rec["unlocked_endings"]),
+                total_endings=qdef.total_endings,
+                is_finished=False,
+                can_step_back=bool(fail_rec.get("step_history")),
+                can_return_to_fail=False,
+                fail_scene_id=str(fail_rec.get("scene_id") or ""),
+                pending_fail_choice=True,
+                fail_ending_text=str(fail_rec.get("text") or ""),
+                fail_ending_title=str(fail_rec.get("ending_title") or ""),
+            )
+
         can_fail_return = bool(
             isinstance(fail_rec, dict)
             and fail_rec.get("scene_id")
@@ -900,7 +961,8 @@ class QuestEngine:
         state = rec["state"]
         current_scene = str(state.get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
 
-        if rec.get("is_finished") or current_scene != scene_id:
+        fail_rec = rec.get("last_ending")
+        if rec.get("is_finished") or (isinstance(fail_rec, dict) and fail_rec.get("pending_choice")) or current_scene != scene_id:
             return ChoiceResult(
                 valid=False,
                 stale=True,
@@ -1006,6 +1068,8 @@ class QuestEngine:
             pre_fail_steps = list(rec["step_history"])
             if pre_fail_steps:
                 pre_fail_steps.pop()
+            fail_mode = self.get_fail_mode(uid)
+            is_prompt_mode = fail_mode == "prompt"
             fail_record = {
                 "scene_id": scene_id,
                 "chapter_id": prev_ch["id"],
@@ -1017,25 +1081,31 @@ class QuestEngine:
                 "ending_title": etitle,
                 "text": ending_text,
                 "sticker": sticker,
+                "pending_choice": is_prompt_mode,
             }
 
-            # Automatically roll back to the start of the chapter where the player failed
-            ch_snap = rec["chapter_snapshots"].get(prev_ch["id"])
             auto_rolled = False
-            if ch_snap:
-                rec["state"] = self._hydrate_state(
-                    decode_state(copy.deepcopy(ch_snap["state"])),
-                    qdef.data.get("initial_state", {}),
-                )
-                rec["state"]["scene"] = ch_snap["entry_scene"]
-                rec["choice_history"] = list(ch_snap.get("choices", []))
-                rec["step_history"] = list(ch_snap.get("step_history", []))
+            if is_prompt_mode:
+                rec["state"]["scene"] = scene_id
                 rec["is_finished"] = False
                 rec["last_ending"] = fail_record
-                auto_rolled = True
             else:
-                rec["is_finished"] = True
-                rec["last_ending"] = fail_record
+                # Automatically roll back to the start of the chapter where the player failed
+                ch_snap = rec["chapter_snapshots"].get(prev_ch["id"])
+                if ch_snap:
+                    rec["state"] = self._hydrate_state(
+                        decode_state(copy.deepcopy(ch_snap["state"])),
+                        qdef.data.get("initial_state", {}),
+                    )
+                    rec["state"]["scene"] = ch_snap["entry_scene"]
+                    rec["choice_history"] = list(ch_snap.get("choices", []))
+                    rec["step_history"] = list(ch_snap.get("step_history", []))
+                    rec["is_finished"] = False
+                    rec["last_ending"] = fail_record
+                    auto_rolled = True
+                else:
+                    rec["is_finished"] = True
+                    rec["last_ending"] = fail_record
 
             self._save_record(uid, qid, rec)
             view = self.get_current_view(uid, qid)
@@ -1054,8 +1124,9 @@ class QuestEngine:
                 died_in_chapter_id=prev_ch["id"],
                 died_in_chapter_title=prev_ch["title"],
                 auto_rolled_back_to_chapter=auto_rolled,
+                pending_fail_choice=is_prompt_mode,
                 can_step_back=bool(rec["step_history"]),
-                can_return_to_fail=True,
+                can_return_to_fail=not is_prompt_mode,
                 fail_scene_id=scene_id,
                 scene_view=view,
             )
@@ -1216,8 +1287,12 @@ class QuestEngine:
             return RollbackResult(success=False, message="Quest not found.")
 
         qdef, rec = self._ensure_record(uid, qid)
-        scene_id = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
-        ch_id = qdef.chapter_for_scene(scene_id)["id"]
+        fail_rec = rec.get("last_ending")
+        if isinstance(fail_rec, dict) and fail_rec.get("chapter_id") and fail_rec["chapter_id"] in rec.get("chapter_snapshots", {}):
+            ch_id = str(fail_rec["chapter_id"])
+        else:
+            scene_id = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+            ch_id = qdef.chapter_for_scene(scene_id)["id"]
         return self.rollback_to_chapter(uid, ch_id, qid)
 
     def get_chapters_overview(self, user_id: str | int, quest_id: str | None = None) -> list[dict[str, Any]]:
