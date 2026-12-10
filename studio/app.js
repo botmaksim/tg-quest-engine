@@ -108,6 +108,7 @@
           ending_id: sc.ending_id || sid,
           ending_title: sc.ending_title || '',
           ...(sc.sticker ? { sticker: String(sc.sticker) } : {}),
+          ...(sc.secret && typeof sc.secret === 'object' ? { secret: JSON.parse(JSON.stringify(sc.secret)) } : {}),
         } : {}),
         text: Array.isArray(sc.text) ? sc.text : [{ default: true, value: String(sc.text || '') }],
         ...(sc.image ? { image: JSON.parse(JSON.stringify(sc.image)) } : {}),
@@ -129,6 +130,7 @@
                   countable: r.countable !== false,
                   isVictory: r.is_victory !== undefined ? Boolean(r.is_victory) : /(?:^|[^a-zA-Z])(victory|win|epilogue)(?:$|[^a-zA-Z])/i.test(eid + ' ' + title),
                   chapterId: sceneToChap[sid] || (chapters[0] && chapters[0].id) || '',
+                  ...(r.secret && typeof r.secret === 'object' ? { secret: JSON.parse(JSON.stringify(r.secret)) } : {}),
                 };
               }
               r.endingRef = eid;
@@ -137,6 +139,7 @@
               delete r.ending_title;
               delete r.sticker;
               delete r.countable;
+              delete r.secret;
             }
             return r;
           }),
@@ -171,6 +174,7 @@
           ...(sc.ending_id ? { ending_id: sc.ending_id } : {}),
           ...(sc.ending_title ? { ending_title: sc.ending_title } : {}),
           ...(sc.sticker ? { sticker: sc.sticker } : {}),
+          ...(sc.secret && typeof sc.secret === 'object' ? { secret: JSON.parse(JSON.stringify(sc.secret)) } : {}),
         } : {}),
         text: (sc.text || []).map((t) => ({ ...t })),
         ...(sc.image ? { image: sc.image } : {}),
@@ -195,6 +199,9 @@
               if (e.sticker) r.sticker = e.sticker;
               if (e.image) r.image = e.image;
               if (e.countable === false) r.countable = false;
+              if (e.secret && typeof e.secret === 'object' && (e.secret.flag || (e.secret.words && e.secret.words.length))) {
+                r.secret = JSON.parse(JSON.stringify(e.secret));
+              }
             } else if (rule.next) {
               if (rule.image) r.image = rule.image;
               r.next = rule.next;
@@ -1093,8 +1100,8 @@
       if (!varName || varName === 'scene') return;
       (map[varName] = map[varName] || new Set()).add(sid);
     };
-    const writeRe = /state\['([a-zA-Z0-9_]+)'\]\s*(?:\+=|-=|=)/g;
-    const readRe = /state\['([a-zA-Z0-9_]+)'\]|state\.get\('([a-zA-Z0-9_]+)'/g;
+    const writeRe = /(?:state|meta)\['([a-zA-Z0-9_]+)'\]\s*(?:\+=|-=|=)/g;
+    const readRe = /(?:state|meta)\['([a-zA-Z0-9_]+)'\]|(?:state|meta)\.get\('([a-zA-Z0-9_]+)'/g;
 
     Object.entries(p.scenes).forEach(([sid, sc]) => {
       (sc.text || []).forEach((t) => {
@@ -1115,6 +1122,9 @@
           (r.actions || []).forEach((act) => {
             for (const m of String(act).matchAll(writeRe)) addMap(writers, m[1], sid);
           });
+          if (r.endingRef && p.endings[r.endingRef] && p.endings[r.endingRef].secret && p.endings[r.endingRef].secret.flag) {
+            addMap(writers, String(p.endings[r.endingRef].secret.flag), sid);
+          }
           if (r.condition) {
             for (const m of String(r.condition).matchAll(readRe)) addMap(readers, m[1] || m[2], sid);
           }
@@ -1440,6 +1450,7 @@
     const sceneIds = Object.keys(p.scenes);
     const endIds = Object.keys(p.endings);
 
+    const optTextCond = (opt.text && opt.text[0] && opt.text[0].condition) || '';
     ed.innerHTML = `
       <div class="card">
         <div class="card-hdr">
@@ -1451,6 +1462,8 @@
         </div>
         <label class="field-lbl">Button Label (ReplyKeyboard)</label>
         <input id="edgeOptLabel" type="text" value="${escAttr(btnText)}" placeholder="Choice button text">
+        <label class="field-lbl">Show Button Only When (optional Python condition)</label>
+        <input id="edgeOptCond" type="text" value="${escAttr(optTextCond)}" placeholder="Always visible (or e.g. meta.get('mx_reboot'))">
       </div>
 
       <div class="card">
@@ -1479,6 +1492,19 @@
       opt.text[0].value = e.target.value;
       scheduleSaveLocal();
       patchEdgeLabelOnCanvas(sid, oi, e.target.value);
+    };
+    document.getElementById('edgeOptCond').onchange = (e) => {
+      if (!opt.text || !opt.text.length) opt.text = [{ default: true, value: '' }];
+      const cond = e.target.value.trim();
+      if (cond) {
+        opt.text[0].condition = cond;
+        delete opt.text[0].default;
+      } else {
+        delete opt.text[0].condition;
+        opt.text[0].default = true;
+      }
+      saveLocal();
+      renderUml();
     };
 
     document.getElementById('btnEdgeAddAct').onclick = () => {
@@ -2021,6 +2047,8 @@
 
   function renderEndingInspector(ed, eid) {
     const end = state.project.endings[eid];
+    const sec = (end.secret && typeof end.secret === 'object') ? end.secret : null;
+    const secWords = sec ? (Array.isArray(sec.words) ? sec.words.join(', ') : String(sec.word || sec.words || '')) : '';
     ed.innerHTML = `
       <div class="card">
         <div class="card-hdr"><span>Ending / Fail Node</span><button id="btnEndDel" class="sm danger" type="button">Delete</button></div>
@@ -2028,13 +2056,26 @@
         <input id="endIdInp" type="text" value="${escAttr(end.ending_id || eid)}">
         <label class="field-lbl">ending_title (shown in /endings)</label>
         <input id="endTitleInp" type="text" value="${escAttr(end.ending_title || '')}">
-        <label class="field-lbl">Ending Text</label>
+        <label class="field-lbl">Ending Text (*italic*, ~~strike~~ supported)</label>
         <textarea id="endBodyInp" rows="5">${escHtml(end.ending || '')}</textarea>
         <label class="field-lbl">Image (path, URL, or Telegram file_id)</label>
         <input id="endImgInp" type="text" value="${escAttr(end.image || '')}" placeholder="e.g. assets/end.png or https://...">
         <div id="endStickerSlot"></div>
         <label class="row"><input id="endCountInp" type="checkbox" ${end.countable !== false ? 'checked' : ''} style="width:auto;"> Count in /endings</label>
         <label class="row"><input id="endWinInp" type="checkbox" ${end.isVictory ? 'checked' : ''} style="width:auto;"> Victory ending</label>
+      </div>
+      <div class="card">
+        <div class="card-hdr"><span>Secret Word Anomaly (Meta Puzzle)</span></div>
+        <label class="row"><input id="endSecEnabled" type="checkbox" ${sec ? 'checked' : ''} style="width:auto;"> Enable text-word trigger on this fail</label>
+        <div id="endSecBox" style="display:${sec ? 'flex' : 'none'};flex-direction:column;gap:6px;margin-top:6px;">
+          <label class="field-lbl">Trigger words (comma-separated, case-insensitive)</label>
+          <input id="endSecWords" type="text" value="${escAttr(secWords)}" placeholder="e.g. перезагрузка, reboot">
+          <label class="field-lbl">Global meta flag (persists across deaths &amp; restarts)</label>
+          <input id="endSecFlag" type="text" value="${escAttr((sec && sec.flag) || '')}" placeholder="e.g. mx_reboot">
+          <label class="field-lbl">Rewritten ending text after word is typed</label>
+          <textarea id="endSecResolved" rows="4" placeholder="Updated fail text...">${escHtml((sec && sec.resolved_text) || '')}</textarea>
+          <div style="font-size:11px;color:var(--muted);">Conditions in any scene/option can check <code>meta.get('${escHtml((sec && sec.flag) || 'flag')}')</code>.</div>
+        </div>
       </div>
     `;
     document.getElementById('endIdInp').onchange = (e) => { end.ending_id = e.target.value.trim(); saveLocal(); renderUml(); };
@@ -2044,6 +2085,27 @@
     document.getElementById('endCountInp').onchange = (e) => { end.countable = e.target.checked; saveLocal(); };
     document.getElementById('endWinInp').onchange = (e) => { end.isVictory = e.target.checked; saveLocal(); renderUml(); };
     document.getElementById('btnEndDel').onclick = () => deleteSelectedUmlNode();
+    document.getElementById('endSecEnabled').onchange = (e) => {
+      if (e.target.checked) {
+        end.secret = end.secret || { words: [], flag: `sec_${eid.replace(/[^a-zA-Z0-9_]/g, '_')}`, resolved_text: end.ending || '' };
+      } else {
+        delete end.secret;
+      }
+      saveLocal();
+      renderUml();
+    };
+    const syncSec = () => {
+      if (!end.secret) return;
+      const rawW = document.getElementById('endSecWords').value;
+      end.secret.words = rawW.split(',').map((w) => w.trim()).filter(Boolean);
+      end.secret.flag = document.getElementById('endSecFlag').value.trim();
+      end.secret.resolved_text = document.getElementById('endSecResolved').value;
+      scheduleSaveLocal();
+    };
+    ['endSecWords', 'endSecFlag', 'endSecResolved'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.oninput = syncSec;
+    });
     appendStickerEditorBlock(document.getElementById('endStickerSlot'), end, { type: 'ending', id: eid, label: end.ending_title || eid }, 'endStickerInp');
     renderIncomingAndFlagConnections(ed, eid);
   }
@@ -2539,6 +2601,20 @@
     renderSimDrawer(await resp.json());
   }
 
+  async function simSendSecret(rawText, endingId) {
+    const resp = await fetch('/api/sim/secret', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: state.sim.sessionId, text: rawText, ending_id: endingId || null }),
+    });
+    renderSimDrawer(await resp.json());
+  }
+
+  function formatQuestHtml(raw) {
+    return escHtml(raw)
+      .replace(/~~([^~\n]+?)~~/g, '<s>$1</s>')
+      .replace(/\*([^*\n]+?)\*/g, '<i>$1</i>');
+  }
+
   function resolveMediaSrc(ref) {
     const s = String(ref || '').trim();
     if (!s) return '';
@@ -2554,7 +2630,8 @@
     if (data.ending_text) {
       const endImg = resolveMediaSrc(data.image);
       if (endImg) html += `<img src="${escAttr(endImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
-      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${escHtml(data.ending_text)}${data.sticker ? '<button type="button" id="simStickerPreview" class="sticker-preview-box" style="margin-top:8px;"></button>' : ''}</div>`;
+      html += `<div class="sim-bubble ending"><strong>${escHtml(data.ending_id || 'Ending')}</strong>\n\n${formatQuestHtml(data.ending_text)}${data.sticker ? '<button type="button" id="simStickerPreview" class="sticker-preview-box" style="margin-top:8px;"></button>' : ''}</div>`;
+      html += `<div class="row" style="gap:6px;margin:6px 0;"><input id="simSecretInp" type="text" placeholder="Type word in chat (secret)..." class="col"><button id="btnSimSecret" class="sm primary" type="button">Send</button></div>`;
     }
     html += `<div style="font-size:11.5px;color:var(--muted)">Scene: <b>${escHtml(v.scene_id)}</b> | Chapter: ${escHtml(v.chapter_title)} | Endings: ${v.unlocked_endings}/${v.total_endings}</div>`;
     if (!data.ending_text && data.sticker) {
@@ -2562,10 +2639,10 @@
     }
     const scImg = resolveMediaSrc(v.image);
     if (scImg) html += `<img src="${escAttr(scImg)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'">`;
-    html += `<div class="sim-bubble">${escHtml(v.text)}</div><div class="sim-opts">`;
+    html += `<div class="sim-bubble">${formatQuestHtml(v.text)}</div><div class="sim-opts">`;
     (v.options || []).forEach((o) => { html += `<button class="sim-opt-btn" data-opt="${o.index}" type="button">${escHtml(o.label)}</button>`; });
     if (v.can_return_to_fail) html += `<button id="btnSimRbFail" class="sim-opt-btn" type="button">Return to fail spot</button>`;
-    html += `</div><div class="sim-state-box">state = ${escHtml(JSON.stringify(data.state || {}, null, 2))}</div>`;
+    html += `</div><div class="sim-state-box">state = ${escHtml(JSON.stringify(data.state || {}, null, 2))}\nmeta = ${escHtml(JSON.stringify(data.meta || {}, null, 2))}</div>`;
     body.innerHTML = html;
     if (data.ending_text && data.sticker) {
       mountStickerPreview(document.getElementById('simStickerPreview'), null, data.sticker);
@@ -2575,6 +2652,13 @@
     body.querySelectorAll('[data-opt]').forEach((btn) => { btn.onclick = () => simChoose(v.scene_id, Number(btn.dataset.opt)); });
     const rb = document.getElementById('btnSimRbFail');
     if (rb) rb.onclick = () => simRollback('fail');
+    const secBtn = document.getElementById('btnSimSecret');
+    const secInp = document.getElementById('simSecretInp');
+    if (secBtn && secInp) {
+      const fire = () => { if (secInp.value.trim()) simSendSecret(secInp.value.trim(), data.ending_id); };
+      secBtn.onclick = fire;
+      secInp.onkeydown = (e) => { if (e.key === 'Enter') fire(); };
+    }
   }
 
   // ---------- Server I/O, Validation & UML Import/Export ----------

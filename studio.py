@@ -419,6 +419,14 @@ def validate_quest_payload(data: dict[str, Any]) -> dict[str, Any]:
                         compile(str(act), "<logic_action>", "exec")
                     except SyntaxError as exc:
                         errors.append(f"Syntax error in logic.actions ({sid}, option {oi + 1}, #{ai + 1}): {exc.msg}")
+                if "secret" in rule and rule["secret"] is not None:
+                    sec = rule["secret"]
+                    if not isinstance(sec, dict):
+                        errors.append(f"Scene '{sid}', option {oi + 1}, rule {li + 1}: 'secret' must be an object.")
+                    else:
+                        has_words = bool(sec.get("words") or sec.get("word"))
+                        if not has_words or not str(sec.get("flag") or "").strip():
+                            warnings.append(f"Scene '{sid}', option {oi + 1}, rule {li + 1}: 'secret' should define both 'words' and 'flag'.")
 
         if sid not in scene_to_chapter and chapters:
             warnings.append(f"Scene '{sid}' is not assigned to any chapter.")
@@ -521,6 +529,30 @@ class SimSessionManager:
         payload["message"] = res.message
         return payload
 
+    def submit_secret(self, session_id: str, raw_text: str, ending_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            entry = self._sessions.get(session_id)
+        if not entry:
+            raise KeyError("Simulator session not found. Please restart the test.")
+        engine: QuestEngine = entry["engine"]
+        hit = engine.submit_secret_word(1, raw_text, "sim", ending_id=ending_id)
+        view = engine.get_current_view(1, "sim")
+        payload = self._serialize_state(engine, view)
+        if hit:
+            payload.update(
+                {
+                    "secret_matched": True,
+                    "status": "ending",
+                    "ending_id": hit["ending_id"],
+                    "ending_text": hit["resolved_text"],
+                    "sticker": hit.get("sticker", ""),
+                    "flag": hit.get("flag", ""),
+                }
+            )
+        else:
+            payload["secret_matched"] = False
+        return payload
+
     def _serialize_state(self, engine: QuestEngine, view: Any) -> dict[str, Any]:
         _, rec = engine._ensure_record(1, "sim")
         return {
@@ -536,6 +568,7 @@ class SimSessionManager:
                 "image": getattr(view, "image", None),
             },
             "state": rec.get("state", {}),
+            "meta": engine.get_meta_flags(1, "sim"),
             "chapters": engine.get_chapters_overview(1, "sim"),
             "endings_overview": engine.get_endings_overview(1, "sim"),
         }
@@ -825,6 +858,18 @@ class StudioHandler(BaseHTTPRequestHandler):
         if path == "/api/sim/choose":
             try:
                 res = SIM_MANAGER.choose(str(body.get("session_id", "")), str(body.get("scene_id", "")), int(body.get("option_index", 0)))
+                self._send_json(HTTPStatus.OK, res)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if path == "/api/sim/secret":
+            try:
+                res = SIM_MANAGER.submit_secret(
+                    str(body.get("session_id", "")),
+                    str(body.get("text", "")),
+                    ending_id=(str(body.get("ending_id")) if body.get("ending_id") else None),
+                )
                 self._send_json(HTTPStatus.OK, res)
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
