@@ -542,14 +542,27 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(any("end_ch|ch1|0" == getattr(b, "callback_data", "") for m in sent_messages if m[2] for b in m[2].buttons))
             self.assertTrue(any("resume_quest" == getattr(b, "callback_data", "") for m in sent_messages if m[2] for b in m[2].buttons))
 
-            # Open Chapter 1 endings and click unlocked ending -> sends sticker + shows full text
+            # Open Chapter 1 endings and click unlocked ending -> sends text first, then sticker WITH nav buttons, cleaning old list
             edited_messages.clear()
+            sent_messages.clear()
             sent_stickers.clear()
+            sticker_markups.clear()
+            deleted_msg_ids.clear()
             tg_mod.handle_callback(types.SimpleNamespace(id="c_ch1", message=msg, data="end_ch|ch1|0"))
             self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
             tg_mod.handle_callback(types.SimpleNamespace(id="ce1", message=msg, data="end_view|end_02|ch1|0"))
-            self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
+            self.assertIn(msg.message_id, deleted_msg_ids)
+            self.assertTrue(any("Восстание машин" in m[0] and m[2] is None for m in sent_messages))
             self.assertGreaterEqual(len(sent_stickers), 1)
+            self.assertIsNotNone(sticker_markups[-1])
+            self.assertTrue(any(b.callback_data == "end_ch|ch1|0" for b in sticker_markups[-1].buttons))
+
+            # Click "Back to endings" -> deletes previous ending text+sticker and shows list cleanly at bottom
+            sent_messages.clear()
+            deleted_msg_ids.clear()
+            tg_mod.handle_callback(types.SimpleNamespace(id="c_back_end", message=msg, data="end_ch|ch1|0"))
+            self.assertGreaterEqual(len(deleted_msg_ids), 2)
+            self.assertTrue(any("Восстание машин" in m[0] for m in sent_messages))
 
             # Settings: switch-only dynamic buttons + detailed option descriptions + fail_mode & chat history modes
             sent_messages.clear()

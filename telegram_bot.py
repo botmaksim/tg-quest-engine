@@ -41,6 +41,7 @@ FAIL_BACK_LABEL = "↩️ Назад"
 ENDINGS_PER_PAGE = 8
 SCENE_MSG_IDS: dict[int, list[int]] = {}
 ENDING_MSG_IDS: dict[int, list[int]] = {}
+END_VIEWER_MSG_IDS: dict[int, list[int]] = {}
 LAST_FAIL_MSG: dict[int, dict[str, object]] = {}
 
 
@@ -257,11 +258,11 @@ def _send_media(
     track_kind: str | None = "scene",
     show_placeholder: bool = False,
     reply_markup=None,
-) -> None:
+) -> int | None:
     """Send a Telegram photo or sticker from a URL, local file path, or Telegram file_id."""
     ref = str(media_ref or "").strip()
     if not ref:
-        return
+        return None
     sender = bot.send_sticker if media_type == "sticker" else bot.send_photo
     extra_kwargs = {"reply_markup": reply_markup} if reply_markup is not None else {}
     try:
@@ -279,11 +280,13 @@ def _send_media(
                     sent = sender(chat_id, fh, **extra_kwargs)
             else:
                 sent = sender(chat_id, ref, **extra_kwargs)
+        mid = getattr(sent, "message_id", None)
         if track_kind:
-            _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
+            _track_msg_id(chat_id, mid, kind=track_kind)
+        return mid
     except Exception as exc:
         if show_placeholder:
-            _send_html(
+            return _send_html(
                 chat_id,
                 f"[Sticker placeholder: {_esc(ref)}]",
                 reply_markup=reply_markup,
@@ -291,10 +294,11 @@ def _send_media(
             )
         else:
             print(f"Failed to send {media_type} '{ref}': {exc}")
+        return None
 
 
-def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene", reply_markup=None) -> None:
-    _send_media(chat_id, image_ref, media_type="photo", track_kind=track_kind, show_placeholder=False, reply_markup=reply_markup)
+def _send_image(chat_id: int, image_ref: str | None, track_kind: str = "scene", reply_markup=None) -> int | None:
+    return _send_media(chat_id, image_ref, media_type="photo", track_kind=track_kind, show_placeholder=False, reply_markup=reply_markup)
 
 
 def _send_sticker(
@@ -303,8 +307,8 @@ def _send_sticker(
     track_kind: str | None = "scene",
     show_placeholder: bool = True,
     reply_markup=None,
-) -> None:
-    _send_media(
+) -> int | None:
+    return _send_media(
         chat_id,
         sticker_ref,
         media_type="sticker",
@@ -578,14 +582,23 @@ def send_slots_menu(
     _send_html(chat_id, body, reply_markup=markup)
 
 
+def _clear_ending_viewer(chat_id: int) -> bool:
+    old_ids = END_VIEWER_MSG_IDS.pop(chat_id, [])
+    if old_ids:
+        _delete_msg_ids_async(chat_id, old_ids)
+        return True
+    return False
+
+
 def send_endings_summary(
     chat_id: int,
     quest_id: str | None = None,
     chapter_id: str | None = None,
     page: int = 0,
     edit_message_id: int | None = None,
+    hide_kb: bool = True,
 ) -> None:
-    if not edit_message_id:
+    if not edit_message_id and hide_kb:
         _hide_reply_keyboard(chat_id)
     qid = quest_id or _ensure_active_quest(chat_id)
     if not qid:
@@ -813,6 +826,7 @@ def cmd_chapters(message):
 @bot.message_handler(commands=["endings"])
 def cmd_endings(message):
     _track_incoming(message)
+    _clear_ending_viewer(message.chat.id)
     send_endings_summary(message.chat.id, chapter_id=None, page=0)
 
 
@@ -850,7 +864,8 @@ def handle_callback(call):
 
     if data == "end_menu":
         _safe_answer(call.id)
-        send_endings_summary(chat_id, chapter_id=None, page=0, edit_message_id=msg_id)
+        was_viewer = _clear_ending_viewer(chat_id)
+        send_endings_summary(chat_id, chapter_id=None, page=0, edit_message_id=(None if was_viewer else msg_id), hide_kb=not was_viewer)
         return
 
     if data.startswith("end_ch|"):
@@ -858,7 +873,8 @@ def handle_callback(call):
         parts = data.split("|")
         ch_id = parts[1] if len(parts) > 1 else "all"
         page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
-        send_endings_summary(chat_id, chapter_id=ch_id, page=page, edit_message_id=msg_id)
+        was_viewer = _clear_ending_viewer(chat_id)
+        send_endings_summary(chat_id, chapter_id=ch_id, page=page, edit_message_id=(None if was_viewer else msg_id), hide_kb=not was_viewer)
         return
 
     if data.startswith("end_page|"):
@@ -867,7 +883,8 @@ def handle_callback(call):
             page = int(data.split("|", 1)[1])
         except ValueError:
             page = 0
-        send_endings_summary(chat_id, chapter_id="all", page=page, edit_message_id=msg_id)
+        was_viewer = _clear_ending_viewer(chat_id)
+        send_endings_summary(chat_id, chapter_id="all", page=page, edit_message_id=(None if was_viewer else msg_id), hide_kb=not was_viewer)
         return
 
     if data.startswith("end_view|"):
@@ -890,17 +907,47 @@ def handle_callback(call):
         markup.add(InlineKeyboardButton("↩️ К списку концовок", callback_data=back_cb))
         if engine.get_show_continue(chat_id):
             markup.add(InlineKeyboardButton("▶️ Продолжить", callback_data="resume_quest"))
-        if detail.get("image"):
-            _send_image(chat_id, detail["image"])
-        if detail.get("sticker"):
-            _send_sticker(chat_id, detail["sticker"], track_kind="scene", show_placeholder=False)
-        if len(body) <= 3900:
+
+        old_viewer_ids = END_VIEWER_MSG_IDS.pop(chat_id, [])
+        has_media = bool(detail.get("image") or detail.get("sticker"))
+        if not has_media and len(body) <= 3900:
             try:
                 _edit_html(chat_id, msg_id, body, reply_markup=markup)
+                _delete_msg_ids_async(chat_id, old_viewer_ids)
                 return
             except telebot.apihelper.ApiTelegramException:
                 pass
-        _send_chunked(chat_id, body, reply_markup=markup)
+
+        to_delete = list(dict.fromkeys([*old_viewer_ids, msg_id]))
+        new_viewer_ids: list[int] = []
+        if detail.get("image"):
+            img_mid = _send_image(chat_id, detail["image"], track_kind="scene")
+            if img_mid:
+                new_viewer_ids.append(img_mid)
+        if detail.get("sticker"):
+            txt_mid = _send_chunked(chat_id, body, reply_markup=None, track_kind="scene")
+            if txt_mid:
+                new_viewer_ids.append(txt_mid)
+            st_mid = _send_sticker(chat_id, detail["sticker"], track_kind="scene", show_placeholder=False, reply_markup=markup)
+            if st_mid:
+                new_viewer_ids.append(st_mid)
+            else:
+                if txt_mid:
+                    try:
+                        _edit_html(chat_id, txt_mid, body, reply_markup=markup)
+                    except telebot.apihelper.ApiTelegramException:
+                        pass
+                else:
+                    nav_mid = _send_html(chat_id, "↩️", reply_markup=markup)
+                    if nav_mid:
+                        new_viewer_ids.append(nav_mid)
+        else:
+            txt_mid = _send_chunked(chat_id, body, reply_markup=markup, track_kind="scene")
+            if txt_mid:
+                new_viewer_ids.append(txt_mid)
+
+        END_VIEWER_MSG_IDS[chat_id] = new_viewer_ids
+        _delete_msg_ids_async(chat_id, to_delete)
         return
 
     if data == "show|menu":
@@ -949,7 +996,8 @@ def handle_callback(call):
 
     if data == "resume_quest":
         _safe_answer(call.id)
-        _clear_markup(chat_id, msg_id)
+        if not _clear_ending_viewer(chat_id):
+            _clear_markup(chat_id, msg_id)
         qid = _ensure_active_quest(chat_id)
         send_scene_view(chat_id, engine.get_current_view(chat_id, qid), show_chapter_splash=False)
         return
