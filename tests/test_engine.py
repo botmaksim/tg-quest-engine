@@ -162,11 +162,31 @@ class QuestEngineTestSuite(unittest.TestCase):
         self.assertTrue(fwd_jump.success)
         self.assertEqual(fwd_jump.scene_view.scene_id, "dress_code")
 
-        # Verify endings count remains 2 after restart
+        # Verify endings count remains 2 after restart and numbered endings sort numerically
         self.engine.restart_quest(uid, "quest", keep_chapters=False)
         endings_info = self.engine.get_endings_overview(uid, "quest")
         self.assertEqual(endings_info["unlocked_count"], 2)
         self.assertEqual(endings_info["total_endings"], 36)
+        ch3_titles = [it["title"] for it in endings_info["chapters"][2]["unlocked_items"]]
+        self.assertEqual(ch3_titles, ["ФИНАЛ 29: Железный человек", "АБСОЛЮТНАЯ ПОБЕДА: Выживший"])
+
+        # Unlock more ch3 endings out of numeric order (32, 31, 28) -> still displayed 28, 29, 31, 32, АБСОЛЮТНАЯ ПОБЕДА
+        _, rec_sort = self.engine._ensure_record(uid, "quest")
+        for eid in ("end_32", "end_31", "end_28"):
+            meta = self.engine.quests["quest"].endings_catalog[eid]
+            rec_sort["unlocked_endings"][eid] = {"id": eid, "title": meta["title"], "is_victory": False}
+        self.engine._save_record(uid, "quest", rec_sort)
+        sorted_ch3 = [it["title"] for it in self.engine.get_endings_overview(uid, "quest")["chapters"][2]["unlocked_items"]]
+        self.assertEqual(
+            sorted_ch3,
+            [
+                "ФИНАЛ 28: Расплавленный сырок",
+                "ФИНАЛ 29: Железный человек",
+                "ФИНАЛ 31: Альфа-самец",
+                "ФИНАЛ 32: Здравствуй, небо в облаках",
+                "АБСОЛЮТНАЯ ПОБЕДА: Выживший",
+            ],
+        )
 
     def test_example_quest_logic_block_actions_and_auto_total_endings(self) -> None:
         tmp_qdir = os.path.join(self.tmpdir.name, "ex_quests")
