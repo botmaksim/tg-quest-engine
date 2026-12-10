@@ -133,8 +133,8 @@ def _norm(text: str | None) -> str:
     return " ".join(str(text or "").split())
 
 
-def wrap_reply_button(text: str, width: int = 26) -> str:
-    """Formats button labels into balanced lines so Telegram never double-wraps unevenly."""
+def wrap_reply_button(text: str, width: int = 38) -> str:
+    """Formats button labels into wide balanced lines so Telegram never double-wraps unevenly."""
     clean = _norm(text)
     if len(clean) <= width:
         return clean
@@ -242,11 +242,13 @@ def _build_fail_prompt_reply_keyboard() -> ReplyKeyboardMarkup:
 def _build_scene_reply_keyboard(view: SceneView) -> ReplyKeyboardMarkup:
     if getattr(view, "pending_fail_choice", False):
         return _build_fail_prompt_reply_keyboard()
-    kb = ReplyKeyboardMarkup(resize_keyboard=True, row_width=1)
-    for _, btn_text in view.options:
-        kb.add(KeyboardButton(wrap_reply_button(btn_text)))
+    wrapped = [wrap_reply_button(btn_text) for _, btn_text in view.options]
     if view.can_return_to_fail:
-        kb.add(KeyboardButton(RETURN_TO_FAIL_LABEL))
+        wrapped.append(RETURN_TO_FAIL_LABEL)
+    need_tall = any(lbl.count("\n") >= 2 for lbl in wrapped) or (len(wrapped) >= 4 and any("\n" in lbl for lbl in wrapped))
+    kb = ReplyKeyboardMarkup(resize_keyboard=not need_tall, row_width=1)
+    for lbl in wrapped:
+        kb.add(KeyboardButton(lbl))
     return kb
 
 
