@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import signal
 import sys
 import textwrap
@@ -40,6 +41,7 @@ FAIL_BACK_LABEL = "↩️ Назад"
 ENDINGS_PER_PAGE = 8
 SCENE_MSG_IDS: dict[int, list[int]] = {}
 ENDING_MSG_IDS: dict[int, list[int]] = {}
+LAST_FAIL_MSG: dict[int, dict[str, object]] = {}
 
 
 def _track_msg_id(chat_id: int, message_id: int | None, kind: str = "scene") -> None:
@@ -118,6 +120,14 @@ def _esc(val: object) -> str:
     return html.escape(str(val or ""), quote=False)
 
 
+def _format_quest_html(val: object) -> str:
+    """Escapes HTML safely, then enables subtle quest markers: *italic* and ~~strike~~."""
+    escaped = _esc(val)
+    escaped = re.sub(r"~~([^~\n]+?)~~", r"<s>\1</s>", escaped)
+    escaped = re.sub(r"\*([^*\n]+?)\*", r"<i>\1</i>", escaped)
+    return escaped
+
+
 def _norm(text: str | None) -> str:
     return " ".join(str(text or "").split())
 
@@ -164,12 +174,14 @@ def _safe_answer(call_id: str, text: str | None = None) -> None:
         print(f"Failed to answer callback query: {exc}")
 
 
-def _send_html(chat_id: int, text: str, reply_markup=None, track_kind: str = "scene") -> None:
+def _send_html(chat_id: int, text: str, reply_markup=None, track_kind: str = "scene") -> int | None:
     try:
         sent = bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode="HTML")
     except TypeError:
         sent = bot.send_message(chat_id, text, reply_markup=reply_markup)
-    _track_msg_id(chat_id, getattr(sent, "message_id", None), kind=track_kind)
+    mid = getattr(sent, "message_id", None)
+    _track_msg_id(chat_id, mid, kind=track_kind)
+    return mid
 
 
 def _edit_html(chat_id: int, message_id: int, text: str, reply_markup=None) -> None:
@@ -179,11 +191,10 @@ def _edit_html(chat_id: int, message_id: int, text: str, reply_markup=None) -> N
         bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=reply_markup)
 
 
-def _send_chunked(chat_id: int, text: str, reply_markup=None, track_kind: str = "scene") -> None:
+def _send_chunked(chat_id: int, text: str, reply_markup=None, track_kind: str = "scene") -> int | None:
     limit = 3900
     if len(text) <= limit:
-        _send_html(chat_id, text, reply_markup=reply_markup, track_kind=track_kind)
-        return
+        return _send_html(chat_id, text, reply_markup=reply_markup, track_kind=track_kind)
     chunks: list[str] = []
     current = ""
     for line in text.splitlines(keepends=True):
@@ -194,9 +205,11 @@ def _send_chunked(chat_id: int, text: str, reply_markup=None, track_kind: str = 
             current += line
     if current:
         chunks.append(current)
+    last_mid: int | None = None
     for idx, chunk in enumerate(chunks):
         markup = reply_markup if idx == len(chunks) - 1 else None
-        _send_html(chat_id, chunk, reply_markup=markup, track_kind=track_kind)
+        last_mid = _send_html(chat_id, chunk, reply_markup=markup, track_kind=track_kind)
+    return last_mid
 
 
 def _clear_markup(chat_id: int, message_id: int | None) -> None:
@@ -318,8 +331,11 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
 
     if getattr(view, "pending_fail_choice", False):
         kb = _build_fail_prompt_reply_keyboard()
-        prompt = f"💀 {_esc(view.fail_ending_text)}" if getattr(view, "fail_ending_text", "") else "Провал! Выбери действие:"
-        _send_chunked(chat_id, prompt, reply_markup=kb)
+        prompt = f"💀 {_format_quest_html(view.fail_ending_text)}" if getattr(view, "fail_ending_text", "") else "Провал! Выбери действие:"
+        mid = _send_chunked(chat_id, prompt, reply_markup=kb, track_kind="ending")
+        fail_eid = engine.get_last_fail_ending_id(chat_id, view.quest_id)
+        if mid and fail_eid:
+            LAST_FAIL_MSG[chat_id] = {"msg_id": mid, "ending_id": fail_eid, "quest_id": view.quest_id}
         return
 
     if show_chapter_splash:
@@ -333,21 +349,24 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
     if not msgs:
         msgs = [view.text]
     for part in msgs[:-1]:
-        _send_chunked(chat_id, _esc(part))
-    _send_chunked(chat_id, _esc(msgs[-1]), reply_markup=kb)
+        _send_chunked(chat_id, _format_quest_html(part))
+    _send_chunked(chat_id, _format_quest_html(msgs[-1]), reply_markup=kb)
 
 
-def send_ending_outcome(chat_id: int, res: ChoiceResult) -> None:
+def send_ending_outcome(chat_id: int, res: ChoiceResult, quest_id: str | None = None) -> None:
     fail_kb = _build_fail_prompt_reply_keyboard() if getattr(res, "pending_fail_choice", False) else None
     if getattr(res, "image", None):
         _send_image(chat_id, res.image, track_kind="ending")
 
-    _send_chunked(
+    sent_mid = _send_chunked(
         chat_id,
-        f"💀 {_esc(res.ending_text)}",
+        f"💀 {_format_quest_html(res.ending_text)}",
         reply_markup=fail_kb,
         track_kind="ending",
     )
+    qid = quest_id or engine.get_active_quest_id(chat_id)
+    if sent_mid and res.ending_id and qid:
+        LAST_FAIL_MSG[chat_id] = {"msg_id": sent_mid, "ending_id": res.ending_id, "quest_id": qid}
 
     if res.sticker:
         _send_sticker(
@@ -721,12 +740,13 @@ def _process_option_choice(chat_id: int, scene_id: str, opt_idx: int, qid: str) 
     old_ids = _pop_cleanup_ids(chat_id)
 
     for note in res.messages:
-        _send_html(chat_id, _esc(note))
+        _send_html(chat_id, _format_quest_html(note))
 
     if res.ending_triggered:
-        send_ending_outcome(chat_id, res)
+        send_ending_outcome(chat_id, res, quest_id=qid)
         _delete_msg_ids_async(chat_id, old_ids)
         return
+    LAST_FAIL_MSG.pop(chat_id, None)
 
     if getattr(res, "image", None):
         _send_image(chat_id, res.image)
@@ -865,7 +885,7 @@ def handle_callback(call):
         detail = engine.get_ending_detail(chat_id, eid, qid) if qid else None
         if not detail:
             return
-        body = f"🏆 <b>{_esc(detail['title'])}</b>\n\n{_esc(detail['text'])}" if detail.get("text") else f"🏆 <b>{_esc(detail['title'])}</b>"
+        body = f"🏆 <b>{_esc(detail['title'])}</b>\n\n{_format_quest_html(detail['text'])}" if detail.get("text") else f"🏆 <b>{_esc(detail['title'])}</b>"
         markup = InlineKeyboardMarkup(row_width=1)
         markup.add(InlineKeyboardButton("↩️ К списку концовок", callback_data=back_cb))
         if engine.get_show_continue(chat_id):
@@ -1046,6 +1066,46 @@ def handle_callback(call):
     _process_option_choice(chat_id, scene_id, opt_idx, qid)
 
 
+def _try_handle_secret_word(chat_id: int, incoming: str, qid: str, message, view: SceneView) -> bool:
+    last_fail = LAST_FAIL_MSG.get(chat_id)
+    target_eid = None
+    fail_msg_id = None
+    if isinstance(last_fail, dict) and last_fail.get("quest_id") == qid:
+        target_eid = str(last_fail.get("ending_id") or "")
+        fail_msg_id = last_fail.get("msg_id")
+    elif getattr(view, "pending_fail_choice", False):
+        target_eid = engine.get_last_fail_ending_id(chat_id, qid)
+
+    if not target_eid:
+        return False
+
+    secret_hit = engine.submit_secret_word(chat_id, incoming, qid, ending_id=target_eid)
+    if not secret_hit:
+        return False
+
+    mid = getattr(message, "message_id", None)
+    if mid:
+        if chat_id in SCENE_MSG_IDS and mid in SCENE_MSG_IDS[chat_id]:
+            SCENE_MSG_IDS[chat_id].remove(mid)
+        try:
+            bot.delete_message(chat_id, mid)
+        except Exception:
+            pass
+
+    updated_body = f"💀 {_format_quest_html(secret_hit['resolved_text'])}"
+    if fail_msg_id:
+        try:
+            _edit_html(chat_id, int(fail_msg_id), updated_body)
+            return True
+        except Exception:
+            pass
+    kb = _build_fail_prompt_reply_keyboard() if getattr(view, "pending_fail_choice", False) else None
+    new_mid = _send_chunked(chat_id, updated_body, reply_markup=kb, track_kind="ending")
+    if new_mid and isinstance(last_fail, dict):
+        last_fail["msg_id"] = new_mid
+    return True
+
+
 @bot.message_handler(content_types=["text"])
 def handle_text_choice(message):
     _track_incoming(message)
@@ -1064,6 +1124,7 @@ def handle_text_choice(message):
 
     if getattr(view, "pending_fail_choice", False):
         if incoming in {_norm(FAIL_RESTART_CHAPTER_LABEL), "From start", "С начала"}:
+            LAST_FAIL_MSG.pop(chat_id, None)
             old_ids = _pop_cleanup_ids(chat_id)
             res = engine.rollback_to_current_chapter(chat_id, qid)
             if res.success:
@@ -1071,15 +1132,18 @@ def handle_text_choice(message):
             _delete_msg_ids_async(chat_id, old_ids)
             return
         if incoming in {_norm(FAIL_BACK_LABEL), "Back", "Назад"}:
+            LAST_FAIL_MSG.pop(chat_id, None)
             old_ids = _pop_cleanup_ids(chat_id)
             res = engine.rollback_to_fail(chat_id, qid)
             if res.success:
                 send_scene_view(chat_id, res.scene_view, show_chapter_splash=False)
             _delete_msg_ids_async(chat_id, old_ids)
             return
+        _try_handle_secret_word(chat_id, incoming, qid, message, view)
         return
 
     if view.can_return_to_fail and incoming in {_norm(RETURN_TO_FAIL_LABEL), "Return to fail spot", "Вернуться к провалу"}:
+        LAST_FAIL_MSG.pop(chat_id, None)
         old_ids = _pop_cleanup_ids(chat_id)
         res = engine.rollback_to_fail(chat_id, qid)
         if res.success:
@@ -1091,6 +1155,8 @@ def handle_text_choice(message):
         if _norm(btn_text) == incoming:
             _process_option_choice(chat_id, view.scene_id, real_idx, qid)
             return
+
+    _try_handle_secret_word(chat_id, incoming, qid, message, view)
 
 
 def _shutdown_handler(signum, _frame):

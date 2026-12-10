@@ -220,13 +220,26 @@ process.stdout.write(JSON.stringify({
             "scenes": {
                 "s1": {
                     "text": [{"default": True, "value": "Pick"}],
-                    "options": [{"text": [{"default": True, "value": "Fail"}], "logic": [{"default": True, "ending": "Boom", "ending_id": "e1", "sticker": "assets/bot_avatar.png"}]}],
+                    "options": [{
+                        "text": [{"default": True, "value": "Fail"}],
+                        "logic": [{
+                            "default": True,
+                            "ending": "Boom *word*",
+                            "ending_id": "e1",
+                            "sticker": "assets/bot_avatar.png",
+                            "secret": {"words": ["word"], "flag": "mx_test", "resolved_text": "Boom fixed."},
+                        }],
+                    }],
                 }
             },
         }
         _, sim = self._post("/api/sim/start", {"data": mini})
         _, step = self._post("/api/sim/choose", {"session_id": sim["session_id"], "scene_id": "s1", "option_index": 0})
         self.assertEqual(step["sticker"], "assets/bot_avatar.png")
+        _, sec_hit = self._post("/api/sim/secret", {"session_id": sim["session_id"], "text": "WORD", "ending_id": "e1"})
+        self.assertTrue(sec_hit["secret_matched"])
+        self.assertEqual(sec_hit["ending_text"], "Boom fixed.")
+        self.assertTrue(sec_hit["meta"]["mx_test"])
 
     def test_studio_meta_subgroups_layout_and_flag_hiding(self) -> None:
         import shutil
@@ -391,6 +404,8 @@ process.stdout.write(JSON.stringify({
   maxVarsInBundle: Math.max(0, ...infAll.map((e) => (e.vars || []).length)),
   reimpSubgroups: (reimp.subgroups || []).length,
   reimpHiddenKeys: Object.keys(reimp.hiddenInfluenceFrom || {}),
+  p0SecretFlag: compiled.scenes && compiled.scenes.P0_1c && compiled.scenes.P0_1c.options[2].logic[0].secret && compiled.scenes.P0_1c.options[2].logic[0].secret.flag,
+  hasMatrixInf: infAll.some((e) => e.to === 'P6_1' && (e.vars || []).includes('mx_reboot')),
 }));
 """
         proc = subprocess.run(
@@ -413,6 +428,8 @@ process.stdout.write(JSON.stringify({
             self.assertEqual(out["reimpHiddenKeys"], ["P0_0"])
             self.assertGreater(out["hiddenInfCount"], 0)
             self.assertGreaterEqual(out["maxVarsInBundle"], 2)
+            self.assertEqual(out["p0SecretFlag"], "mx_reboot")
+            self.assertTrue(out["hasMatrixInf"])
 
 
 if __name__ == "__main__":

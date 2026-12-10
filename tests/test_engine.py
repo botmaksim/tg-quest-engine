@@ -787,6 +787,175 @@ class QuestEngineTestSuite(unittest.TestCase):
         slots = self.engine.list_save_slots(uid, "quest")
         self.assertEqual([s["empty"] for s in slots], [False, False, True])
 
+    def test_meta_flags_secret_word_puzzle_and_live_fail_edit(self) -> None:
+        sec_qdir = os.path.join(self.tmpdir.name, "sec_quests")
+        os.makedirs(sec_qdir, exist_ok=True)
+        quest_payload = {
+            "name": "Matrix Test",
+            "initial_message": "Start",
+            "initial_state": {"scene": "s1"},
+            "chapters": [{"id": "c1", "title": "Ch 1", "start_scene": "s1", "scenes": ["s1", "s_win"]}],
+            "scenes": {
+                "s1": {
+                    "text": [{"default": True, "value": "Pick"}],
+                    "options": [
+                        {
+                            "text": [{"default": True, "value": "Fail glitch"}],
+                            "logic": [
+                                {
+                                    "default": True,
+                                    "ending": "FAIL: TEXT\n\nSaw *перезагрузка* and к о н с о л ь here.",
+                                    "ending_id": "e_glitch",
+                                    "ending_title": "Glitch Fail",
+                                    "secret": {
+                                        "words": ["перезагрузка", "к о н с о л ь"],
+                                        "flag": "mx_reboot",
+                                        "resolved_text": "FAIL: TEXT\n\nGlitch cleared cleanly.",
+                                    },
+                                }
+                            ],
+                        },
+                        {
+                            "text": [{"condition": "meta.get('mx_reboot')", "value": "Secret Door"}],
+                            "logic": [{"default": True, "next": "s_win"}],
+                        },
+                    ],
+                },
+                "s_win": {
+                    "is_ending": True,
+                    "is_victory": True,
+                    "ending_id": "e_win",
+                    "ending_title": "Secret Win",
+                    "text": [{"default": True, "value": "Unlocked via meta!"}],
+                    "options": [],
+                },
+            },
+        }
+        with open(os.path.join(sec_qdir, "mquest.json"), "w", encoding="utf-8") as fh:
+            json.dump(quest_payload, fh, ensure_ascii=False)
+
+        eng = QuestEngine(quests_dir=sec_qdir, db_path=os.path.join(self.tmpdir.name, "sec.db"))
+        try:
+            uid = 101
+            v0 = eng.start_quest(uid, "mquest", preserve_progress=False)
+            self.assertEqual([lbl for _, lbl in v0.options], ["Fail glitch"])
+
+            # Wrong word on active fail is ignored
+            fail = eng.choose_option(uid, "s1", 0, "mquest")
+            self.assertTrue(fail.ending_triggered)
+            self.assertIsNone(eng.submit_secret_word(uid, "nonsense", "mquest", ending_id="e_glitch"))
+
+            # Spaced/case-insensitive secret word solves and unlocks meta flag
+            hit = eng.submit_secret_word(uid, "  КОНСОЛЬ ", "mquest", ending_id="e_glitch")
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["flag"], "mx_reboot")
+            self.assertIn("Glitch cleared cleanly.", hit["resolved_text"])
+            self.assertEqual(eng.get_ending_detail(uid, "e_glitch", "mquest")["text"], "FAIL: TEXT\n\nGlitch cleared cleanly.")
+
+            # Meta flag survives rollback, chapter jump, restart, preserve_progress=False, and engine reload
+            eng.rollback_to_fail(uid, "mquest")
+            eng.restart_quest(uid, "mquest", keep_chapters=False)
+            eng.start_quest(uid, "mquest", preserve_progress=False)
+            eng.close()
+            eng = QuestEngine(quests_dir=sec_qdir, db_path=os.path.join(self.tmpdir.name, "sec.db"))
+            v_unlocked = eng.get_current_view(uid, "mquest")
+            self.assertEqual([lbl for _, lbl in v_unlocked.options], ["Fail glitch", "Secret Door"])
+            res_win = eng.choose_option(uid, "s1", 1, "mquest")
+            self.assertEqual(res_win.scene_view.scene_id, "s_win")
+            self.assertTrue(res_win.scene_view.is_ending_scene)
+        finally:
+            eng.close()
+
+        # Verify telegram_bot HTML formatting + live fail edit when player types secret word in chat
+        import importlib
+        import types
+
+        fake_telebot = types.ModuleType("telebot")
+        fake_types = types.ModuleType("telebot.types")
+        sent_msgs, edited_msgs, deleted_ids = [], [], []
+        seq = [500]
+
+        class _Btn:
+            def __init__(self, text="", callback_data=None):
+                self.text, self.callback_data = text, callback_data
+
+        class _Markup:
+            def __init__(self, **_kw):
+                self.buttons = []
+            def add(self, *b):
+                self.buttons.extend(b)
+            def row(self, *b):
+                self.buttons.extend(b)
+
+        class _Bot:
+            def __init__(self, _t):
+                pass
+            def message_handler(self, **_kw):
+                return lambda fn: fn
+            def callback_query_handler(self, **_kw):
+                return lambda fn: fn
+            def answer_callback_query(self, *_a, **_kw):
+                pass
+            def send_message(self, _cid, text, reply_markup=None, parse_mode=None):
+                seq[0] += 1
+                sent_msgs.append((seq[0], text, parse_mode))
+                return types.SimpleNamespace(message_id=seq[0])
+            def edit_message_text(self, text, **kw):
+                edited_msgs.append((kw.get("message_id"), text, kw.get("parse_mode")))
+            def edit_message_reply_markup(self, *_a, **_kw):
+                pass
+            def delete_message(self, _cid, mid):
+                deleted_ids.append(mid)
+
+        fake_types.InlineKeyboardButton = _Btn
+        fake_types.InlineKeyboardMarkup = _Markup
+        fake_types.KeyboardButton = _Btn
+        fake_types.ReplyKeyboardMarkup = _Markup
+        fake_types.ReplyKeyboardRemove = _Markup
+        fake_types.BotCommand = _Btn
+        fake_telebot.types = fake_types
+        fake_telebot.TeleBot = _Bot
+        fake_telebot.apihelper = types.SimpleNamespace(ApiTelegramException=Exception)
+        fake_dotenv = types.ModuleType("dotenv")
+        fake_dotenv.load_dotenv = lambda: None
+
+        saved_env = {k: os.environ.get(k) for k in ("BOT_TOKEN", "QUESTS_DIR", "QUEST_DB_PATH", "QUEST_SYNC_DELETE")}
+        os.environ["BOT_TOKEN"] = "123:TEST"
+        os.environ["QUESTS_DIR"] = sec_qdir
+        os.environ["QUEST_DB_PATH"] = os.path.join(self.tmpdir.name, "sec_bot.db")
+        os.environ["QUEST_SYNC_DELETE"] = "1"
+        orig = {m: sys.modules.get(m) for m in ("telebot", "telebot.types", "dotenv")}
+        try:
+            sys.modules["telebot"] = fake_telebot
+            sys.modules["telebot.types"] = fake_types
+            sys.modules["dotenv"] = fake_dotenv
+            sys.modules.pop("telegram_bot", None)
+            tg = importlib.import_module("telegram_bot")
+
+            self.assertEqual(tg._format_quest_html("*a* ~~b~~ <c>"), "<i>a</i> <s>b</s> &lt;c&gt;")
+            tg.cmd_start(types.SimpleNamespace(chat=types.SimpleNamespace(id=303), message_id=1, text="/start"))
+            tg.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=303), message_id=2, text="Fail glitch"))
+            self.assertTrue(any("<i>перезагрузка</i>" in txt for _, txt, _ in sent_msgs))
+
+            edited_msgs.clear()
+            deleted_ids.clear()
+            tg.handle_text_choice(types.SimpleNamespace(chat=types.SimpleNamespace(id=303), message_id=99, text="Перезагрузка"))
+            self.assertIn(99, deleted_ids)
+            self.assertTrue(any("Glitch cleared cleanly." in txt for _, txt, _ in edited_msgs))
+            tg.engine.close()
+        finally:
+            sys.modules.pop("telegram_bot", None)
+            for k, mod in orig.items():
+                if mod is not None:
+                    sys.modules[k] = mod
+                else:
+                    sys.modules.pop(k, None)
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
