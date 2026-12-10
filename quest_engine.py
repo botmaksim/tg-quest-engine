@@ -48,12 +48,27 @@ def decode_state(value: Any) -> Any:
     return value
 
 
-def eval_condition(condition: str, state: dict[str, Any], quest_data: dict[str, Any] | None = None) -> bool:
-    """Evaluates a JSON condition string against current player state."""
+def eval_condition(
+    condition: str,
+    state: dict[str, Any],
+    quest_data: dict[str, Any] | None = None,
+    meta: dict[str, Any] | None = None,
+) -> bool:
+    """Evaluates a JSON condition string against current player state and global meta flags."""
     if not condition:
         return True
     try:
-        return bool(eval(condition, {"state": state, "quest_data": quest_data or {}, "random": random}))
+        return bool(
+            eval(
+                condition,
+                {
+                    "state": state,
+                    "quest_data": quest_data or {},
+                    "meta": meta if meta is not None else {},
+                    "random": random,
+                },
+            )
+        )
     except Exception as exc:
         print(f"Error evaluating condition '{condition}': {exc}")
         return False
@@ -69,7 +84,12 @@ def split_text_messages(raw_value: Any) -> list[str]:
     return [txt] if txt else []
 
 
-def eval_text_match(text_block: Any, state: dict[str, Any], quest_data: dict[str, Any] | None = None) -> tuple[str, dict[str, Any] | None]:
+def eval_text_match(
+    text_block: Any,
+    state: dict[str, Any],
+    quest_data: dict[str, Any] | None = None,
+    meta: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any] | None]:
     """Returns evaluated text and the matched rule dict (if text_block is conditional)."""
     if isinstance(text_block, str):
         return text_block, None
@@ -81,7 +101,7 @@ def eval_text_match(text_block: Any, state: dict[str, Any], quest_data: dict[str
                 continue
             condition = item.get("condition")
             if condition:
-                if eval_condition(condition, state, quest_data):
+                if eval_condition(condition, state, quest_data, meta=meta):
                     raw_val = item.get("value", "")
                     joined = "\n\n".join(split_text_messages(raw_val)) if isinstance(raw_val, list) else str(raw_val)
                     return joined, item
@@ -93,17 +113,32 @@ def eval_text_match(text_block: Any, state: dict[str, Any], quest_data: dict[str
     return "", None
 
 
-def eval_text(text_block: Any, state: dict[str, Any], quest_data: dict[str, Any] | None = None) -> str:
+def eval_text(
+    text_block: Any,
+    state: dict[str, Any],
+    quest_data: dict[str, Any] | None = None,
+    meta: dict[str, Any] | None = None,
+) -> str:
     """Evaluates a static or conditional text block against current state."""
-    text, _ = eval_text_match(text_block, state, quest_data)
+    text, _ = eval_text_match(text_block, state, quest_data, meta=meta)
     return text
 
 
-def exec_actions(actions: list[str] | None, state: dict[str, Any], quest_data: dict[str, Any]) -> None:
+def exec_actions(
+    actions: list[str] | None,
+    state: dict[str, Any],
+    quest_data: dict[str, Any],
+    meta: dict[str, Any] | None = None,
+) -> None:
     """Executes action snippets sequentially with a shared local scope per option."""
     if not actions:
         return
-    scope: dict[str, Any] = {"state": state, "quest_data": quest_data, "random": random}
+    scope: dict[str, Any] = {
+        "state": state,
+        "quest_data": quest_data,
+        "meta": meta if meta is not None else {},
+        "random": random,
+    }
     for action in actions:
         try:
             exec(action, scope)
@@ -117,7 +152,9 @@ def extract_ending_title(ending_text: str) -> str:
     if not lines:
         return "Untitled"
     for line in lines:
-        cleaned = re.sub(r"^[💀🏆\s]+", "", line).strip("[] ")
+        plain = re.sub(r"~~([^~\n]+?)~~", r"\1", line)
+        plain = re.sub(r"\*([^*\n]+?)\*", r"\1", plain)
+        cleaned = re.sub(r"^[💀🏆\s]+", "", plain).strip("[] ")
         if cleaned:
             return cleaned[:100] + ("…" if len(cleaned) > 100 else "")
     return lines[0][:100]
@@ -301,6 +338,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                             "id": eid, "title": etitle, "text": item_text, "sticker": item.get("sticker", ""),
                             "image": item.get("image", ""),
                             "is_victory": bool(item.get("is_victory", True)), "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
+                            **({"secret": copy.deepcopy(item["secret"])} if isinstance(item.get("secret"), dict) else {}),
                         })
                         registered_variants = True
             if not registered_variants:
@@ -315,6 +353,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                     "id": eid, "title": etitle, "text": default_text, "sticker": sdata.get("sticker", ""),
                     "image": sdata.get("image", ""),
                     "is_victory": bool(sdata.get("is_victory", True)), "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
+                    **({"secret": copy.deepcopy(sdata["secret"])} if isinstance(sdata.get("secret"), dict) else {}),
                 })
 
         for opt in sdata.get("options", []):
@@ -337,6 +376,7 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                             "is_victory": bool(lb.get("is_victory", False)),
                             "chapter_id": ch_info["id"],
                             "chapter_title": ch_info["title"],
+                            **({"secret": copy.deepcopy(lb["secret"])} if isinstance(lb.get("secret"), dict) else {}),
                         },
                     )
                 nxt = lb.get("next")
@@ -467,6 +507,17 @@ class ProgressStore:
                     last_ending_json TEXT,
                     saved_at REAL NOT NULL,
                     PRIMARY KEY (user_id, quest_id, slot_index)
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS meta_state (
+                    user_id TEXT NOT NULL,
+                    quest_id TEXT NOT NULL,
+                    flags_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (user_id, quest_id)
                 )
                 """
             )
@@ -722,6 +773,38 @@ class ProgressStore:
                 "last_ending": json.loads(row["last_ending_json"]) if row["last_ending_json"] else None,
                 "saved_at": float(row["saved_at"]),
             }
+
+    def get_meta_flags(self, user_id: str, quest_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT flags_json FROM meta_state WHERE user_id = ? AND quest_id = ?",
+                (str(user_id), quest_id),
+            ).fetchone()
+            if not row or not row["flags_json"]:
+                return {}
+            raw = json.loads(row["flags_json"])
+            return decode_state(raw) if isinstance(raw, dict) else {}
+
+    def save_meta_flags(self, user_id: str, quest_id: str, flags: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO meta_state (user_id, quest_id, flags_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, quest_id) DO UPDATE SET
+                    flags_json = excluded.flags_json,
+                    updated_at = excluded.updated_at
+                """,
+                (str(user_id), quest_id, json.dumps(encode_state(flags), ensure_ascii=False), time.time()),
+            )
+            self._conn.commit()
+
+    def set_meta_flag(self, user_id: str, quest_id: str, key: str, value: Any = True) -> dict[str, Any]:
+        with self._lock:
+            flags = self.get_meta_flags(str(user_id), quest_id)
+            flags[str(key)] = value
+            self.save_meta_flags(str(user_id), quest_id, flags)
+            return flags
 
     def checkpoint(self) -> None:
         """Flushes SQLite WAL changes safely to the main database file."""
@@ -1053,16 +1136,17 @@ class QuestEngine:
             )
 
         scene_info = scenes[scene_id]
-        text, matched_item = eval_text_match(scene_info.get("text", ""), state, qdef.data)
+        meta = self.get_meta_flags(uid, qid)
+        text, matched_item = eval_text_match(scene_info.get("text", ""), state, qdef.data, meta=meta)
         raw_val = matched_item.get("value", text) if isinstance(matched_item, dict) else text
         scene_messages = split_text_messages(raw_val)
         if not scene_messages and text:
             scene_messages = [text]
-        scene_image = eval_text(scene_info.get("image", ""), state, qdef.data).strip() or None
+        scene_image = eval_text(scene_info.get("image", ""), state, qdef.data, meta=meta).strip() or None
 
         options_out: list[tuple[int, str]] = []
         for idx, opt in enumerate(scene_info.get("options", [])):
-            btn_text = eval_text(opt.get("text", ""), state, qdef.data)
+            btn_text = eval_text(opt.get("text", ""), state, qdef.data, meta=meta)
             if btn_text:
                 options_out.append((idx, btn_text))
 
@@ -1131,7 +1215,9 @@ class QuestEngine:
             return ChoiceResult(valid=False, error="Invalid option index")
 
         option = options[opt_idx]
-        btn_label = eval_text(option.get("text", ""), state, qdef.data) or f"Option {opt_idx + 1}"
+        meta = self.get_meta_flags(uid, qid)
+        meta_before = copy.deepcopy(meta)
+        btn_label = eval_text(option.get("text", ""), state, qdef.data, meta=meta) or f"Option {opt_idx + 1}"
         prev_ch = qdef.chapter_for_scene(scene_id)
 
         # Save pre-choice snapshot BEFORE mutating state so death/step rollback restores cleanly
@@ -1151,7 +1237,10 @@ class QuestEngine:
             rec["step_history"] = rec["step_history"][-MAX_STEP_HISTORY:]
 
         # Execute option-level actions
-        exec_actions(option.get("actions"), state, qdef.data)
+        exec_actions(option.get("actions"), state, qdef.data, meta=meta)
+        if meta != meta_before:
+            self.store.save_meta_flags(uid, qid, meta)
+            meta_before = copy.deepcopy(meta)
 
         # Record player choice cleanly
         rec["choice_history"].append(
@@ -1167,7 +1256,7 @@ class QuestEngine:
         matched_block = None
         for lb in option.get("logic", []):
             if "condition" in lb:
-                if eval_condition(lb["condition"], state, qdef.data):
+                if eval_condition(lb["condition"], state, qdef.data, meta=meta):
                     matched_block = lb
                     break
             elif "chance" in lb:
@@ -1184,29 +1273,36 @@ class QuestEngine:
             return ChoiceResult(valid=True, scene_view=self.get_current_view(uid, qid), can_step_back=bool(rec["step_history"]))
 
         # Execute logic-block actions (previously ignored by legacy bots!)
-        exec_actions(matched_block.get("actions"), state, qdef.data)
+        exec_actions(matched_block.get("actions"), state, qdef.data, meta=meta)
+        if meta != meta_before:
+            self.store.save_meta_flags(uid, qid, meta)
 
         messages: list[str] = []
         for msg_key in ("message", "transition_text"):
             if matched_block.get(msg_key):
-                messages.extend(split_text_messages(eval_text(matched_block[msg_key], state, qdef.data)))
+                messages.extend(split_text_messages(eval_text(matched_block[msg_key], state, qdef.data, meta=meta)))
         if isinstance(matched_block.get("messages"), list):
             for m in matched_block["messages"]:
-                txt_m = eval_text(m, state, qdef.data)
+                txt_m = eval_text(m, state, qdef.data, meta=meta)
                 if txt_m:
                     messages.extend(split_text_messages(txt_m))
 
         sticker = matched_block.get("sticker")
-        logic_image = eval_text(matched_block.get("image", ""), state, qdef.data).strip() or None
+        logic_image = eval_text(matched_block.get("image", ""), state, qdef.data, meta=meta).strip() or None
 
         if "ending" in matched_block:
-            ending_text = eval_text(matched_block["ending"], state, qdef.data)
+            ending_text = eval_text(matched_block["ending"], state, qdef.data, meta=meta)
             countable = matched_block.get("countable", True) is not False
             eid, etitle = resolve_ending_identity(
                 ending_text,
                 explicit_id=matched_block.get("ending_id"),
                 explicit_title=matched_block.get("ending_title"),
             )
+            sec_cfg = matched_block.get("secret")
+            if isinstance(sec_cfg, dict):
+                sec_flag = str(sec_cfg.get("flag") or "").strip()
+                if sec_flag and meta.get(sec_flag) and sec_cfg.get("resolved_text"):
+                    ending_text = eval_text(sec_cfg["resolved_text"], state, qdef.data, meta=meta)
             is_new = False
             if countable:
                 is_new = self._record_ending_in_mem(
@@ -1637,14 +1733,118 @@ class QuestEngine:
         qdef, rec = self._ensure_record(uid, qid)
         if ending_id not in rec["unlocked_endings"]:
             return None
-        meta = qdef.endings_catalog.get(ending_id) or rec["unlocked_endings"][ending_id]
+        meta_entry = qdef.endings_catalog.get(ending_id) or rec["unlocked_endings"][ending_id]
+        meta_flags = self.get_meta_flags(uid, qid)
+        text = meta_entry.get("text", "")
+        sec = meta_entry.get("secret")
+        if isinstance(sec, dict):
+            sec_flag = str(sec.get("flag") or "").strip()
+            if sec_flag and meta_flags.get(sec_flag) and sec.get("resolved_text"):
+                text = eval_text(sec["resolved_text"], rec["state"], qdef.data, meta=meta_flags)
         return {
             "id": ending_id,
-            "title": meta.get("title", ending_id),
-            "text": meta.get("text", ""),
-            "sticker": meta.get("sticker", ""),
-            "image": meta.get("image", ""),
-            "is_victory": meta.get("is_victory", False),
+            "title": meta_entry.get("title", ending_id),
+            "text": text,
+            "sticker": meta_entry.get("sticker", ""),
+            "image": meta_entry.get("image", ""),
+            "is_victory": meta_entry.get("is_victory", False),
+        }
+
+    def get_meta_flags(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any]:
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid:
+            return {}
+        return self.store.get_meta_flags(uid, qid)
+
+    def set_meta_flag(self, user_id: str | int, key: str, value: Any = True, quest_id: str | None = None) -> dict[str, Any]:
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid:
+            return {}
+        return self.store.set_meta_flag(uid, qid, key, value)
+
+    def get_last_fail_ending_id(self, user_id: str | int, quest_id: str | None = None) -> str | None:
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return None
+        _, rec = self._ensure_record(uid, qid)
+        fail_rec = rec.get("last_ending")
+        if isinstance(fail_rec, dict) and fail_rec.get("ending_id"):
+            return str(fail_rec["ending_id"])
+        return None
+
+    def submit_secret_word(
+        self,
+        user_id: str | int,
+        raw_text: str,
+        quest_id: str | None = None,
+        ending_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Checks if player typed a secret anomaly word for the active/last fail ending."""
+        uid = str(user_id)
+        qid = quest_id or self.get_active_quest_id(uid)
+        if not qid or qid not in self.quests:
+            return None
+        qdef, rec = self._ensure_record(uid, qid)
+        eid = ending_id or self.get_last_fail_ending_id(uid, qid)
+        if not eid:
+            return None
+        meta_entry = qdef.endings_catalog.get(eid)
+        if not meta_entry:
+            return None
+        sec = meta_entry.get("secret")
+        if not isinstance(sec, dict):
+            return None
+
+        def _norm_tok(val: str) -> tuple[str, str]:
+            cleaned = re.sub(r"\s+", " ", str(val or "")).strip().lower().strip(".,!?:;\"'«»")
+            compact = re.sub(r"[\s_\-]+", "", cleaned)
+            return cleaned, compact
+
+        in_clean, in_compact = _norm_tok(raw_text)
+        if not in_compact:
+            return None
+
+        raw_words = sec.get("words")
+        if isinstance(raw_words, str):
+            candidates = [w.strip() for w in raw_words.split(",") if w.strip()]
+        elif isinstance(raw_words, list):
+            candidates = [str(w).strip() for w in raw_words if str(w).strip()]
+        else:
+            candidates = []
+        if sec.get("word"):
+            candidates.append(str(sec["word"]).strip())
+
+        matched = False
+        for cand in candidates:
+            c_clean, c_compact = _norm_tok(cand)
+            if c_compact and (in_clean == c_clean or in_compact == c_compact):
+                matched = True
+                break
+        if not matched:
+            return None
+
+        flag_name = str(sec.get("flag") or "").strip()
+        meta_flags = self.get_meta_flags(uid, qid)
+        already_solved = bool(flag_name and meta_flags.get(flag_name))
+        if flag_name:
+            meta_flags = self.store.set_meta_flag(uid, qid, flag_name, True)
+        resolved = eval_text(
+            sec.get("resolved_text") or meta_entry.get("text", ""),
+            rec["state"],
+            qdef.data,
+            meta=meta_flags,
+        )
+        return {
+            "matched": True,
+            "already_solved": already_solved,
+            "ending_id": eid,
+            "flag": flag_name,
+            "resolved_text": resolved,
+            "sticker": sec.get("sticker") or meta_entry.get("sticker", ""),
+            "meta": meta_flags,
         }
 
     def get_status_summary(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any] | None:
