@@ -289,7 +289,7 @@ class QuestEngineTestSuite(unittest.TestCase):
         import subprocess
         import types
 
-        # 1. Verify console_bot.py end-to-end via stdin script (toilet -> die -> auto rollback -> [f] return to fail -> status -> endings -> quit)
+        # 1. Verify console_bot.py end-to-end via stdin script (default prompt mode -> switch to auto -> [f] return -> status -> endings -> quit)
         import shutil
         smoke_quests_dir = os.path.join(self.tmpdir.name, "smoke_quests")
         os.makedirs(smoke_quests_dir, exist_ok=True)
@@ -297,7 +297,7 @@ class QuestEngineTestSuite(unittest.TestCase):
         env = os.environ.copy()
         env["QUESTS_DIR"] = smoke_quests_dir
         env["QUEST_DB_PATH"] = os.path.join(self.tmpdir.name, "cli_test.db")
-        cli_input = "3\n1\nf\ns\ne\nq\n"
+        cli_input = "3\n1\n2\no\n1\n1\nf\ns\ne\n0\n\nq\n"
         proc = subprocess.run(
             [sys.executable, str(ROOT / "console_bot.py")],
             cwd=str(ROOT),
@@ -967,6 +967,88 @@ class QuestEngineTestSuite(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_console_bot_parity_slots_chapters_settings_and_secret_puzzle(self) -> None:
+        import io
+        from unittest import mock
+        import console_bot
+
+        cli_qdir = os.path.join(self.tmpdir.name, "cli_quests")
+        os.makedirs(cli_qdir, exist_ok=True)
+        payload = {
+            "name": "CLI Quest",
+            "initial_message": "Welcome CLI",
+            "initial_state": {"scene": "s1"},
+            "chapters": [
+                {"id": "c1", "title": "Ch 1", "start_scene": "s1", "scenes": ["s1"]},
+                {"id": "c2", "title": "Ch 2", "start_scene": "s2", "scenes": ["s2", "s_win"]},
+            ],
+            "scenes": {
+                "s1": {
+                    "text": [{"default": True, "value": "Part 1\n---\nPart 2"}],
+                    "options": [{"text": [{"default": True, "value": "Go Ch2"}], "logic": [{"default": True, "next": "s2"}]}],
+                },
+                "s2": {
+                    "text": [{"default": True, "value": "In Ch2"}],
+                    "options": [
+                        {
+                            "text": [{"default": True, "value": "Fail glitch"}],
+                            "logic": [{
+                                "default": True,
+                                "ending": "Boom *code*",
+                                "ending_id": "e1",
+                                "ending_title": "Fail 1",
+                                "secret": {"words": ["code"], "flag": "mx_cli", "resolved_text": "Boom fixed!"},
+                            }],
+                        },
+                        {
+                            "text": [{"condition": "meta.get('mx_cli')", "value": "Secret Win"}],
+                            "logic": [{"default": True, "next": "s_win"}],
+                        },
+                    ],
+                },
+                "s_win": {
+                    "is_ending": True,
+                    "is_victory": True,
+                    "ending_id": "e_win",
+                    "ending_title": "Win CLI",
+                    "text": [{"default": True, "value": "Victory!"}],
+                    "options": [],
+                },
+            },
+        }
+        with open(os.path.join(cli_qdir, "cliq.json"), "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False)
+
+        cli_db = os.path.join(self.tmpdir.name, "cli.db")
+        # Sequence: Go Ch2 (1) -> Save slot 1 (v, 1) -> Fail glitch (1) -> type secret ("code")
+        # -> Back from fail (2) -> Chapter jump to Ch1 (c, 1) -> Load slot 1 (l, 1) -> Toggle fail_mode (o, 1)
+        # -> View endings Ch2 detail (e, 2, 1) -> Secret Win (2) -> quit (q)
+        inputs = iter(["1", "v", "1", "1", "code", "2", "c", "1", "l", "1", "o", "1", "e", "2", "1", "2", "q"])
+        saved_env = {k: os.environ.get(k) for k in ("QUESTS_DIR", "QUEST_DB_PATH")}
+        os.environ["QUESTS_DIR"] = cli_qdir
+        os.environ["QUEST_DB_PATH"] = cli_db
+        out_buf = io.StringIO()
+        try:
+            with mock.patch("builtins.input", side_effect=lambda _p="": next(inputs)), mock.patch("sys.stdout", out_buf):
+                console_bot.play_console()
+        finally:
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+        out = out_buf.getvalue()
+        self.assertIn("Part 1", out)
+        self.assertIn("Part 2", out)
+        self.assertIn("Saved to slot 1", out)
+        self.assertIn("END OF BRANCH (UPDATED)", out)
+        self.assertIn("Boom fixed!", out)
+        self.assertIn("Switched to chapter", out)
+        self.assertIn("Loaded save slot 1", out)
+        self.assertIn("Fail mode set to: auto", out)
+        self.assertIn("Victory!", out)
 
 
 if __name__ == "__main__":
