@@ -139,6 +139,15 @@ def extract_slot_preview(raw_text: str, max_len: int = 68) -> str:
     return f"{trimmed}..."
 
 
+def _ending_sort_key(item: dict[str, Any], fallback_idx: int) -> tuple[int, int, int]:
+    """Sort key putting numbered endings (e.g. 'ФИНАЛ 29: ...') in numeric order."""
+    clean = re.sub(r"^[💀🏆\s]+", "", str(item.get("title") or "")).strip()
+    match = re.match(r"^(?:[A-Za-zА-Яа-яЁё#]+\s+)?(\d+)(?:\s*[:.\-\u2014)]|$)", clean)
+    if match:
+        return (0, int(match.group(1)), fallback_idx)
+    return (1, 0, fallback_idx)
+
+
 def resolve_ending_identity(
     ending_text: str,
     explicit_id: str | None = None,
@@ -1593,6 +1602,18 @@ class QuestEngine:
                 if default_ch_id in by_ch:
                     by_ch[default_ch_id]["unlocked_count"] += 1
                     by_ch[default_ch_id]["unlocked_items"].append(item)
+
+        unlocked_items = [
+            it for _, it in sorted(enumerate(unlocked_items), key=lambda pair: _ending_sort_key(pair[1], pair[0]))
+        ]
+        for ch_entry in by_ch.values():
+            ch_entry["unlocked_items"] = [
+                it
+                for _, it in sorted(
+                    enumerate(ch_entry["unlocked_items"]),
+                    key=lambda pair: _ending_sort_key(pair[1], pair[0]),
+                )
+            ]
 
         total = qdef.total_endings
         unlocked_count = len(unlocked)
