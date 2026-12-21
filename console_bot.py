@@ -7,7 +7,7 @@ import re
 import sys
 import textwrap
 from datetime import datetime
-from quest_engine import QuestEngine, SceneView
+from quest_engine import QuestEngine, SceneView, strip_ending_title_prefix
 
 CONSOLE_USER_ID = "console_local"
 
@@ -26,7 +26,7 @@ def _print_scene(view: SceneView) -> None:
     print(f"CHAPTER: {view.chapter_title}  |  SCENE: {view.scene_id}")
     print("-" * 56)
     if getattr(view, "pending_fail_choice", False):
-        prompt = view.fail_ending_text or "Fail! Choose an action below:"
+        prompt = view.fail_ending_text or view.fail_ending_title or "Choose an action below:"
         print(_format_console_text(prompt))
         print("-" * 56)
         print("  [1] 🔄 From start (chapter start)")
@@ -191,8 +191,9 @@ def _handle_endings_cli(engine: QuestEngine, quest_id: str) -> None:
                 print("-" * 56)
                 if detail.get("image"):
                     print(f"[Image: {detail['image']}]")
-                if detail.get("text"):
-                    print(_format_console_text(detail["text"]))
+                clean_detail_text = strip_ending_title_prefix(detail["title"], detail.get("text", ""))
+                if clean_detail_text:
+                    print(_format_console_text(clean_detail_text))
                 if detail.get("sticker"):
                     print(f"[Sticker: {detail['sticker']}]")
                 print("=" * 56)

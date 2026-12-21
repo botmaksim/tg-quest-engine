@@ -21,7 +21,7 @@ from telebot.types import (
     ReplyKeyboardRemove,
 )
 
-from quest_engine import ChoiceResult, QuestEngine, SceneView
+from quest_engine import ChoiceResult, QuestEngine, SceneView, strip_ending_title_prefix
 
 load_dotenv()
 
@@ -325,6 +325,16 @@ def send_chapter_splash(chat_id: int, chapter_title: str) -> None:
         _send_html(chat_id, f"📖 <b>{_esc(chapter_title)}</b>")
 
 
+def _format_fail_outcome_body(text: str, title: str = "") -> str:
+    clean_text = str(text or "").strip()
+    if clean_text:
+        return f"💀 {_format_quest_html(clean_text)}"
+    clean_title = str(title or "").strip()
+    if clean_title:
+        return f"💀 <b>{_esc(clean_title)}</b>"
+    return ""
+
+
 def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: bool = False) -> None:
     if not view:
         _send_html(chat_id, "Choose a quest via /start or /choose.")
@@ -337,7 +347,10 @@ def send_scene_view(chat_id: int, view: SceneView | None, show_chapter_splash: b
 
     if getattr(view, "pending_fail_choice", False):
         kb = _build_fail_prompt_reply_keyboard()
-        prompt = f"💀 {_format_quest_html(view.fail_ending_text)}" if getattr(view, "fail_ending_text", "") else "Fail! Choose an action below:"
+        prompt = _format_fail_outcome_body(
+            getattr(view, "fail_ending_text", ""),
+            getattr(view, "fail_ending_title", ""),
+        ) or "Choose an action below:"
         mid = _send_chunked(chat_id, prompt, reply_markup=kb, track_kind="ending")
         fail_eid = engine.get_last_fail_ending_id(chat_id, view.quest_id)
         if mid and fail_eid:
@@ -364,12 +377,15 @@ def send_ending_outcome(chat_id: int, res: ChoiceResult, quest_id: str | None = 
     if getattr(res, "image", None):
         _send_image(chat_id, res.image, track_kind="ending")
 
-    sent_mid = _send_chunked(
-        chat_id,
-        f"💀 {_format_quest_html(res.ending_text)}",
-        reply_markup=fail_kb,
-        track_kind="ending",
-    )
+    outcome_body = _format_fail_outcome_body(res.ending_text, getattr(res, "ending_title", ""))
+    sent_mid = None
+    if outcome_body:
+        sent_mid = _send_chunked(
+            chat_id,
+            outcome_body,
+            reply_markup=fail_kb,
+            track_kind="ending",
+        )
     qid = quest_id or engine.get_active_quest_id(chat_id)
     if sent_mid and res.ending_id and qid:
         LAST_FAIL_MSG[chat_id] = {"msg_id": sent_mid, "ending_id": res.ending_id, "quest_id": qid}
@@ -904,7 +920,13 @@ def handle_callback(call):
         detail = engine.get_ending_detail(chat_id, eid, qid) if qid else None
         if not detail:
             return
-        body = f"🏆 <b>{_esc(detail['title'])}</b>\n\n{_format_quest_html(detail['text'])}" if detail.get("text") else f"🏆 <b>{_esc(detail['title'])}</b>"
+        icon = "🏆" if detail.get("is_victory") else "💀"
+        clean_detail_text = strip_ending_title_prefix(detail["title"], detail.get("text", ""))
+        body = (
+            f"{icon} <b>{_esc(detail['title'])}</b>\n\n{_format_quest_html(clean_detail_text)}"
+            if clean_detail_text
+            else f"{icon} <b>{_esc(detail['title'])}</b>"
+        )
         markup = InlineKeyboardMarkup(row_width=1)
         markup.add(InlineKeyboardButton("↩️ Back to endings", callback_data=back_cb))
         if engine.get_show_continue(chat_id):
