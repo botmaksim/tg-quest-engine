@@ -16,7 +16,6 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-
 MAX_STEP_HISTORY = 100
 MAX_CHOICE_LOG = 100
 INTERNAL_STATE_KEYS = frozenset({"scene", "unlocked_endings"})
@@ -95,7 +94,9 @@ def eval_text_match(
         return text_block, None
     if isinstance(text_block, list):
         if text_block and all(isinstance(x, str) for x in text_block):
-            return "\n\n".join(x for x in text_block if x.strip()), {"value": text_block}
+            return "\n\n".join(x for x in text_block if x.strip()), {
+                "value": text_block
+            }
         for item in text_block:
             if not isinstance(item, dict):
                 continue
@@ -103,12 +104,20 @@ def eval_text_match(
             if condition:
                 if eval_condition(condition, state, quest_data, meta=meta):
                     raw_val = item.get("value", "")
-                    joined = "\n\n".join(split_text_messages(raw_val)) if isinstance(raw_val, list) else str(raw_val)
+                    joined = (
+                        "\n\n".join(split_text_messages(raw_val))
+                        if isinstance(raw_val, list)
+                        else str(raw_val)
+                    )
                     return joined, item
                 continue
             if item.get("default"):
                 raw_val = item.get("value", "")
-                joined = "\n\n".join(split_text_messages(raw_val)) if isinstance(raw_val, list) else str(raw_val)
+                joined = (
+                    "\n\n".join(split_text_messages(raw_val))
+                    if isinstance(raw_val, list)
+                    else str(raw_val)
+                )
                 return joined, item
     return "", None
 
@@ -148,7 +157,9 @@ def exec_actions(
 
 def extract_ending_title(ending_text: str) -> str:
     """Extracts a concise readable title from multi-line ending text."""
-    lines = [line.strip() for line in str(ending_text or "").splitlines() if line.strip()]
+    lines = [
+        line.strip() for line in str(ending_text or "").splitlines() if line.strip()
+    ]
     if not lines:
         return "Untitled"
     for line in lines:
@@ -158,6 +169,21 @@ def extract_ending_title(ending_text: str) -> str:
         if cleaned:
             return cleaned[:100] + ("…" if len(cleaned) > 100 else "")
     return lines[0][:100]
+
+
+def strip_ending_title_prefix(title: str, text: str) -> str:
+    """Removes a leading line from ending text if it duplicates the ending title."""
+    raw = str(text or "").strip()
+    if not raw or not title:
+        return raw
+    norm_title = re.sub(r"^[💀🏆\s]+", "", str(title)).strip("[] ").casefold()
+    lines = raw.splitlines()
+    first = re.sub(r"~~([^~\n]+?)~~", r"\1", lines[0])
+    first = re.sub(r"\*([^*\n]+?)\*", r"\1", first)
+    first_clean = re.sub(r"^[💀🏆\s]+", "", first).strip("[] ").casefold()
+    if norm_title and first_clean == norm_title:
+        return "\n".join(lines[1:]).lstrip()
+    return raw
 
 
 def extract_slot_preview(raw_text: str, max_len: int = 68) -> str:
@@ -196,12 +222,14 @@ def resolve_ending_identity(
     if explicit_id:
         return str(explicit_id), title
 
-    lines = [line.strip() for line in str(ending_text or "").splitlines() if line.strip()]
+    lines = [
+        line.strip() for line in str(ending_text or "").splitlines() if line.strip()
+    ]
     if len(lines) > 1:
         canonical_key = re.sub(r"\s+", " ", lines[0]).strip()
     else:
         canonical_key = re.sub(r"\s+", " ", str(ending_text or "")).strip()
-    digest = hashlib.sha256(f"{prefix}:{canonical_key}".encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256(f"{prefix}:{canonical_key}".encode()).hexdigest()[:12]
     return f"{prefix}_{digest}", title
 
 
@@ -220,7 +248,9 @@ def _eval_default_scene_text(scene_info: dict[str, Any]) -> str:
     return ""
 
 
-def build_chapter_index(quest_data: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+def build_chapter_index(
+    quest_data: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Builds ordered chapter metadata and scene->chapter lookup from quest JSON."""
     scenes = quest_data.get("scenes", {})
     default_start = quest_data.get("initial_state", {}).get("scene", "scene_1")
@@ -236,7 +266,9 @@ def build_chapter_index(quest_data: dict[str, Any]) -> tuple[list[dict[str, Any]
             ch_id = str(ch.get("id") or f"ch_{order_idx + 1}")
             title = str(ch.get("title") or ch_id)
             ch_scenes = [str(s) for s in ch.get("scenes", []) if str(s) in scenes]
-            start_scene = ch.get("start_scene") or (ch_scenes[0] if ch_scenes else default_start)
+            start_scene = ch.get("start_scene") or (
+                ch_scenes[0] if ch_scenes else default_start
+            )
             entry = {
                 "id": ch_id,
                 "order": order_idx,
@@ -326,7 +358,11 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
             registered_variants = False
             if isinstance(text_block, list):
                 for item in text_block:
-                    if isinstance(item, dict) and item.get("ending_id") and item.get("countable", True) is not False:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("ending_id")
+                        and item.get("countable", True) is not False
+                    ):
                         item_text = str(item.get("value", ""))
                         eid, etitle = resolve_ending_identity(
                             item_text,
@@ -334,27 +370,52 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                             explicit_title=item.get("ending_title"),
                             prefix=f"scene_{sid}",
                         )
-                        catalog.setdefault(eid, {
-                            "id": eid, "title": etitle, "text": item_text, "sticker": item.get("sticker", ""),
-                            "image": item.get("image", ""),
-                            "is_victory": bool(item.get("is_victory", True)), "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
-                            **({"secret": copy.deepcopy(item["secret"])} if isinstance(item.get("secret"), dict) else {}),
-                        })
+                        catalog.setdefault(
+                            eid,
+                            {
+                                "id": eid,
+                                "title": etitle,
+                                "text": item_text,
+                                "sticker": item.get("sticker", ""),
+                                "image": item.get("image", ""),
+                                "is_victory": bool(item.get("is_victory", True)),
+                                "chapter_id": ch_info["id"],
+                                "chapter_title": ch_info["title"],
+                                **(
+                                    {"secret": copy.deepcopy(item["secret"])}
+                                    if isinstance(item.get("secret"), dict)
+                                    else {}
+                                ),
+                            },
+                        )
                         registered_variants = True
             if not registered_variants:
                 default_text = _eval_default_scene_text(sdata)
                 eid, etitle = resolve_ending_identity(
                     default_text,
-                    explicit_id=sdata.get("ending_id") or (sid if sid == "epilogue" else None),
+                    explicit_id=sdata.get("ending_id")
+                    or (sid if sid == "epilogue" else None),
                     explicit_title=sdata.get("ending_title"),
                     prefix=f"scene_{sid}",
                 )
-                catalog.setdefault(eid, {
-                    "id": eid, "title": etitle, "text": default_text, "sticker": sdata.get("sticker", ""),
-                    "image": sdata.get("image", ""),
-                    "is_victory": bool(sdata.get("is_victory", True)), "chapter_id": ch_info["id"], "chapter_title": ch_info["title"],
-                    **({"secret": copy.deepcopy(sdata["secret"])} if isinstance(sdata.get("secret"), dict) else {}),
-                })
+                catalog.setdefault(
+                    eid,
+                    {
+                        "id": eid,
+                        "title": etitle,
+                        "text": default_text,
+                        "sticker": sdata.get("sticker", ""),
+                        "image": sdata.get("image", ""),
+                        "is_victory": bool(sdata.get("is_victory", True)),
+                        "chapter_id": ch_info["id"],
+                        "chapter_title": ch_info["title"],
+                        **(
+                            {"secret": copy.deepcopy(sdata["secret"])}
+                            if isinstance(sdata.get("secret"), dict)
+                            else {}
+                        ),
+                    },
+                )
 
         for opt in sdata.get("options", []):
             for lb in opt.get("logic", []):
@@ -376,7 +437,11 @@ def collect_quest_endings(quest_data: dict[str, Any]) -> dict[str, dict[str, Any
                             "is_victory": bool(lb.get("is_victory", False)),
                             "chapter_id": ch_info["id"],
                             "chapter_title": ch_info["title"],
-                            **({"secret": copy.deepcopy(lb["secret"])} if isinstance(lb.get("secret"), dict) else {}),
+                            **(
+                                {"secret": copy.deepcopy(lb["secret"])}
+                                if isinstance(lb.get("secret"), dict)
+                                else {}
+                            ),
                         },
                     )
                 nxt = lb.get("next")
@@ -529,7 +594,11 @@ class ProgressStore:
                 "SELECT save_mode FROM user_sessions WHERE user_id = ?",
                 (str(user_id),),
             ).fetchone()
-            mode = row["save_mode"] if row and row["save_mode"] in {"full", "endings_only", "none"} else "full"
+            mode = (
+                row["save_mode"]
+                if row and row["save_mode"] in {"full", "endings_only", "none"}
+                else "full"
+            )
             return mode
 
     def set_save_mode(self, user_id: str, mode: str) -> None:
@@ -553,7 +622,11 @@ class ProgressStore:
                 "SELECT show_continue FROM user_sessions WHERE user_id = ?",
                 (str(user_id),),
             ).fetchone()
-            return True if row is None or row["show_continue"] is None else bool(row["show_continue"])
+            return (
+                True
+                if row is None or row["show_continue"] is None
+                else bool(row["show_continue"])
+            )
 
     def set_show_continue(self, user_id: str, show: bool) -> None:
         with self._lock:
@@ -575,7 +648,11 @@ class ProgressStore:
                 "SELECT fail_mode FROM user_sessions WHERE user_id = ?",
                 (str(user_id),),
             ).fetchone()
-            return row["fail_mode"] if row and row["fail_mode"] in {"prompt", "auto"} else "prompt"
+            return (
+                row["fail_mode"]
+                if row and row["fail_mode"] in {"prompt", "auto"}
+                else "prompt"
+            )
 
     def set_fail_mode(self, user_id: str, mode: str) -> None:
         clean = mode if mode in {"prompt", "auto"} else "prompt"
@@ -629,10 +706,14 @@ class ProgressStore:
                 "unlocked_endings": json.loads(row["unlocked_endings_json"]),
                 "choice_history": json.loads(row["choice_history_json"]),
                 "is_finished": bool(row["is_finished"]),
-                "last_ending": json.loads(row["last_ending_json"]) if row["last_ending_json"] else None,
+                "last_ending": json.loads(row["last_ending_json"])
+                if row["last_ending_json"]
+                else None,
             }
 
-    def save_progress(self, user_id: str, quest_id: str, record: dict[str, Any]) -> None:
+    def save_progress(
+        self, user_id: str, quest_id: str, record: dict[str, Any]
+    ) -> None:
         with self._lock:
             self._conn.execute(
                 """
@@ -661,7 +742,9 @@ class ProgressStore:
                     json.dumps(record["unlocked_endings"], ensure_ascii=False),
                     json.dumps(record["choice_history"], ensure_ascii=False),
                     1 if record.get("is_finished") else 0,
-                    json.dumps(record["last_ending"], ensure_ascii=False) if record.get("last_ending") else None,
+                    json.dumps(record["last_ending"], ensure_ascii=False)
+                    if record.get("last_ending")
+                    else None,
                     time.time(),
                 ),
             )
@@ -736,7 +819,9 @@ class ProgressStore:
                     json.dumps(record["step_history"], ensure_ascii=False),
                     json.dumps(record["chapter_snapshots"], ensure_ascii=False),
                     json.dumps(record["choice_history"], ensure_ascii=False),
-                    json.dumps(record["last_ending"], ensure_ascii=False) if record.get("last_ending") else None,
+                    json.dumps(record["last_ending"], ensure_ascii=False)
+                    if record.get("last_ending")
+                    else None,
                     now,
                 ),
             )
@@ -751,7 +836,9 @@ class ProgressStore:
             "saved_at": now,
         }
 
-    def load_slot(self, user_id: str, quest_id: str, slot_index: int) -> dict[str, Any] | None:
+    def load_slot(
+        self, user_id: str, quest_id: str, slot_index: int
+    ) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM save_slots WHERE user_id = ? AND quest_id = ? AND slot_index = ?",
@@ -770,7 +857,9 @@ class ProgressStore:
                 "step_history": json.loads(row["step_history_json"]),
                 "chapter_snapshots": json.loads(row["chapter_snapshots_json"]),
                 "choice_history": json.loads(row["choice_history_json"]),
-                "last_ending": json.loads(row["last_ending_json"]) if row["last_ending_json"] else None,
+                "last_ending": json.loads(row["last_ending_json"])
+                if row["last_ending_json"]
+                else None,
                 "saved_at": float(row["saved_at"]),
             }
 
@@ -785,7 +874,9 @@ class ProgressStore:
             raw = json.loads(row["flags_json"])
             return decode_state(raw) if isinstance(raw, dict) else {}
 
-    def save_meta_flags(self, user_id: str, quest_id: str, flags: dict[str, Any]) -> None:
+    def save_meta_flags(
+        self, user_id: str, quest_id: str, flags: dict[str, Any]
+    ) -> None:
         with self._lock:
             self._conn.execute(
                 """
@@ -795,11 +886,18 @@ class ProgressStore:
                     flags_json = excluded.flags_json,
                     updated_at = excluded.updated_at
                 """,
-                (str(user_id), quest_id, json.dumps(encode_state(flags), ensure_ascii=False), time.time()),
+                (
+                    str(user_id),
+                    quest_id,
+                    json.dumps(encode_state(flags), ensure_ascii=False),
+                    time.time(),
+                ),
             )
             self._conn.commit()
 
-    def set_meta_flag(self, user_id: str, quest_id: str, key: str, value: Any = True) -> dict[str, Any]:
+    def set_meta_flag(
+        self, user_id: str, quest_id: str, key: str, value: Any = True
+    ) -> dict[str, Any]:
         with self._lock:
             flags = self.get_meta_flags(str(user_id), quest_id)
             flags[str(key)] = value
@@ -882,7 +980,9 @@ class RollbackResult:
     scene_view: SceneView | None = None
 
 
-def summarize_flags(state: dict[str, Any], initial_state: dict[str, Any] | None = None) -> str:
+def summarize_flags(
+    state: dict[str, Any], initial_state: dict[str, Any] | None = None
+) -> str:
     """Formats non-trivial changed or active flags/variables for display."""
     base = initial_state or {}
     parts: list[str] = []
@@ -953,7 +1053,12 @@ class QuestEngine:
         if quest_id in self.quests:
             self.store.set_active_quest(str(user_id), quest_id)
 
-    def _new_record(self, qdef: QuestDefinition, existing_endings: dict | None = None, existing_chapters: dict | None = None) -> dict[str, Any]:
+    def _new_record(
+        self,
+        qdef: QuestDefinition,
+        existing_endings: dict | None = None,
+        existing_chapters: dict | None = None,
+    ) -> dict[str, Any]:
         initial_state = copy.deepcopy(qdef.data.get("initial_state", {}))
         entry_scene = str(initial_state.get("scene", "scene_1"))
         first_ch = qdef.chapter_for_scene(entry_scene)
@@ -974,20 +1079,26 @@ class QuestEngine:
             "state": initial_state,
             "step_history": [],
             "chapter_snapshots": chapters,
-            "unlocked_endings": copy.deepcopy(existing_endings) if existing_endings else {},
+            "unlocked_endings": copy.deepcopy(existing_endings)
+            if existing_endings
+            else {},
             "choice_history": [],
             "is_finished": False,
             "last_ending": None,
         }
 
     @staticmethod
-    def _hydrate_state(state: dict[str, Any], initial_state: dict[str, Any]) -> dict[str, Any]:
+    def _hydrate_state(
+        state: dict[str, Any], initial_state: dict[str, Any]
+    ) -> dict[str, Any]:
         for key, default_val in initial_state.items():
             if key not in state:
                 state[key] = copy.deepcopy(default_val)
         return state
 
-    def _ensure_record(self, user_id: str | int, quest_id: str) -> tuple[QuestDefinition, dict[str, Any]]:
+    def _ensure_record(
+        self, user_id: str | int, quest_id: str
+    ) -> tuple[QuestDefinition, dict[str, Any]]:
         uid = str(user_id)
         qdef = self.quests[quest_id]
         rec = self._load_record(uid, quest_id)
@@ -1039,7 +1150,9 @@ class QuestEngine:
             or len(rec["chapter_snapshots"]) > 1
         )
 
-    def start_quest(self, user_id: str | int, quest_id: str, preserve_progress: bool = True) -> SceneView | None:
+    def start_quest(
+        self, user_id: str | int, quest_id: str, preserve_progress: bool = True
+    ) -> SceneView | None:
         if quest_id not in self.quests:
             return None
         uid = str(user_id)
@@ -1059,7 +1172,12 @@ class QuestEngine:
         self._save_record(uid, quest_id, rec)
         return self.get_current_view(uid, quest_id)
 
-    def restart_quest(self, user_id: str | int, quest_id: str | None = None, keep_chapters: bool = False) -> SceneView | None:
+    def restart_quest(
+        self,
+        user_id: str | int,
+        quest_id: str | None = None,
+        keep_chapters: bool = False,
+    ) -> SceneView | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1069,13 +1187,17 @@ class QuestEngine:
         rec = self._new_record(
             qdef,
             existing_endings=existing["unlocked_endings"] if existing else None,
-            existing_chapters=(existing["chapter_snapshots"] if (existing and keep_chapters) else None),
+            existing_chapters=(
+                existing["chapter_snapshots"] if (existing and keep_chapters) else None
+            ),
         )
         self.store.set_active_quest(uid, qid)
         self._save_record(uid, qid, rec)
         return self.get_current_view(uid, qid)
 
-    def get_current_view(self, user_id: str | int, quest_id: str | None = None) -> SceneView | None:
+    def get_current_view(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> SceneView | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1083,11 +1205,16 @@ class QuestEngine:
 
         qdef, rec = self._ensure_record(uid, qid)
         state = rec["state"]
-        scene_id = str(state.get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        scene_id = str(
+            state.get("scene")
+            or qdef.data.get("initial_state", {}).get("scene", "scene_1")
+        )
         scenes = qdef.data.get("scenes", {})
         ch = qdef.chapter_for_scene(scene_id)
         fail_rec = rec.get("last_ending")
-        pending_fail = bool(isinstance(fail_rec, dict) and fail_rec.get("pending_choice"))
+        pending_fail = bool(
+            isinstance(fail_rec, dict) and fail_rec.get("pending_choice")
+        )
         if pending_fail:
             fail_ch_id = str(fail_rec.get("chapter_id") or ch["id"])
             fail_ch_title = str(fail_rec.get("chapter_title") or ch["title"])
@@ -1137,12 +1264,19 @@ class QuestEngine:
 
         scene_info = scenes[scene_id]
         meta = self.get_meta_flags(uid, qid)
-        text, matched_item = eval_text_match(scene_info.get("text", ""), state, qdef.data, meta=meta)
-        raw_val = matched_item.get("value", text) if isinstance(matched_item, dict) else text
+        text, matched_item = eval_text_match(
+            scene_info.get("text", ""), state, qdef.data, meta=meta
+        )
+        raw_val = (
+            matched_item.get("value", text) if isinstance(matched_item, dict) else text
+        )
         scene_messages = split_text_messages(raw_val)
         if not scene_messages and text:
             scene_messages = [text]
-        scene_image = eval_text(scene_info.get("image", ""), state, qdef.data, meta=meta).strip() or None
+        scene_image = (
+            eval_text(scene_info.get("image", ""), state, qdef.data, meta=meta).strip()
+            or None
+        )
 
         options_out: list[tuple[int, str]] = []
         for idx, opt in enumerate(scene_info.get("options", [])):
@@ -1154,16 +1288,31 @@ class QuestEngine:
         ending_unlocked_now = False
         ending_title = ""
         if is_ending_scene and scene_info.get("countable", True) is not False:
-            exp_id = (matched_item.get("ending_id") if matched_item else None) or scene_info.get("ending_id") or (scene_id if scene_id == "epilogue" else None)
-            exp_title = (matched_item.get("ending_title") if matched_item else None) or scene_info.get("ending_title")
-            eid, etitle = resolve_ending_identity(text, explicit_id=exp_id, explicit_title=exp_title, prefix=f"scene_{scene_id}")
+            exp_id = (
+                (matched_item.get("ending_id") if matched_item else None)
+                or scene_info.get("ending_id")
+                or (scene_id if scene_id == "epilogue" else None)
+            )
+            exp_title = (
+                matched_item.get("ending_title") if matched_item else None
+            ) or scene_info.get("ending_title")
+            eid, etitle = resolve_ending_identity(
+                text,
+                explicit_id=exp_id,
+                explicit_title=exp_title,
+                prefix=f"scene_{scene_id}",
+            )
             ending_title = etitle
             ending_unlocked_now = self._record_ending_in_mem(
                 qdef,
                 rec,
                 eid,
                 etitle,
-                is_victory=bool((matched_item or {}).get("is_victory", scene_info.get("is_victory", True))),
+                is_victory=bool(
+                    (matched_item or {}).get(
+                        "is_victory", scene_info.get("is_victory", True)
+                    )
+                ),
             )
             self._save_record(uid, qid, rec)
 
@@ -1188,7 +1337,13 @@ class QuestEngine:
             image=scene_image,
         )
 
-    def choose_option(self, user_id: str | int, scene_id: str, opt_idx: int, quest_id: str | None = None) -> ChoiceResult:
+    def choose_option(
+        self,
+        user_id: str | int,
+        scene_id: str,
+        opt_idx: int,
+        quest_id: str | None = None,
+    ) -> ChoiceResult:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1196,10 +1351,17 @@ class QuestEngine:
 
         qdef, rec = self._ensure_record(uid, qid)
         state = rec["state"]
-        current_scene = str(state.get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        current_scene = str(
+            state.get("scene")
+            or qdef.data.get("initial_state", {}).get("scene", "scene_1")
+        )
 
         fail_rec = rec.get("last_ending")
-        if rec.get("is_finished") or (isinstance(fail_rec, dict) and fail_rec.get("pending_choice")) or current_scene != scene_id:
+        if (
+            rec.get("is_finished")
+            or (isinstance(fail_rec, dict) and fail_rec.get("pending_choice"))
+            or current_scene != scene_id
+        ):
             return ChoiceResult(
                 valid=False,
                 stale=True,
@@ -1217,7 +1379,10 @@ class QuestEngine:
         option = options[opt_idx]
         meta = self.get_meta_flags(uid, qid)
         meta_before = copy.deepcopy(meta)
-        btn_label = eval_text(option.get("text", ""), state, qdef.data, meta=meta) or f"Option {opt_idx + 1}"
+        btn_label = (
+            eval_text(option.get("text", ""), state, qdef.data, meta=meta)
+            or f"Option {opt_idx + 1}"
+        )
         prev_ch = qdef.chapter_for_scene(scene_id)
 
         # Save pre-choice snapshot BEFORE mutating state so death/step rollback restores cleanly
@@ -1270,7 +1435,11 @@ class QuestEngine:
         if not matched_block:
             # No branch matched; keep state consistent and return current scene
             self._save_record(uid, qid, rec)
-            return ChoiceResult(valid=True, scene_view=self.get_current_view(uid, qid), can_step_back=bool(rec["step_history"]))
+            return ChoiceResult(
+                valid=True,
+                scene_view=self.get_current_view(uid, qid),
+                can_step_back=bool(rec["step_history"]),
+            )
 
         # Execute logic-block actions (previously ignored by legacy bots!)
         exec_actions(matched_block.get("actions"), state, qdef.data, meta=meta)
@@ -1280,7 +1449,11 @@ class QuestEngine:
         messages: list[str] = []
         for msg_key in ("message", "transition_text"):
             if matched_block.get(msg_key):
-                messages.extend(split_text_messages(eval_text(matched_block[msg_key], state, qdef.data, meta=meta)))
+                messages.extend(
+                    split_text_messages(
+                        eval_text(matched_block[msg_key], state, qdef.data, meta=meta)
+                    )
+                )
         if isinstance(matched_block.get("messages"), list):
             for m in matched_block["messages"]:
                 txt_m = eval_text(m, state, qdef.data, meta=meta)
@@ -1288,10 +1461,17 @@ class QuestEngine:
                     messages.extend(split_text_messages(txt_m))
 
         sticker = matched_block.get("sticker")
-        logic_image = eval_text(matched_block.get("image", ""), state, qdef.data, meta=meta).strip() or None
+        logic_image = (
+            eval_text(
+                matched_block.get("image", ""), state, qdef.data, meta=meta
+            ).strip()
+            or None
+        )
 
         if "ending" in matched_block:
-            ending_text = eval_text(matched_block["ending"], state, qdef.data, meta=meta)
+            ending_text = eval_text(
+                matched_block["ending"], state, qdef.data, meta=meta
+            )
             countable = matched_block.get("countable", True) is not False
             eid, etitle = resolve_ending_identity(
                 ending_text,
@@ -1302,7 +1482,9 @@ class QuestEngine:
             if isinstance(sec_cfg, dict):
                 sec_flag = str(sec_cfg.get("flag") or "").strip()
                 if sec_flag and meta.get(sec_flag) and sec_cfg.get("resolved_text"):
-                    ending_text = eval_text(sec_cfg["resolved_text"], state, qdef.data, meta=meta)
+                    ending_text = eval_text(
+                        sec_cfg["resolved_text"], state, qdef.data, meta=meta
+                    )
             is_new = False
             if countable:
                 is_new = self._record_ending_in_mem(
@@ -1409,7 +1591,9 @@ class QuestEngine:
             view = self.get_current_view(uid, qid)
             target_scene = scenes.get(next_scene, {})
             is_end_target = next_scene == "epilogue" or (view and view.is_ending_scene)
-            target_sticker = sticker or (target_scene.get("sticker") if isinstance(target_scene, dict) else None)
+            target_sticker = sticker or (
+                target_scene.get("sticker") if isinstance(target_scene, dict) else None
+            )
             return ChoiceResult(
                 valid=True,
                 messages=messages,
@@ -1423,9 +1607,16 @@ class QuestEngine:
 
         rec["last_ending"] = None
         self._save_record(uid, qid, rec)
-        return ChoiceResult(valid=True, messages=messages, scene_view=self.get_current_view(uid, qid), can_step_back=bool(rec["step_history"]))
+        return ChoiceResult(
+            valid=True,
+            messages=messages,
+            scene_view=self.get_current_view(uid, qid),
+            can_step_back=bool(rec["step_history"]),
+        )
 
-    def rollback_to_fail(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
+    def rollback_to_fail(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> RollbackResult:
         """Restores exact scene and state right before the last fail choice."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
@@ -1435,14 +1626,25 @@ class QuestEngine:
         qdef, rec = self._ensure_record(uid, qid)
         fail_rec = rec.get("last_ending")
         if not isinstance(fail_rec, dict) or not fail_rec.get("scene_id"):
-            return RollbackResult(success=False, message="No saved fail spot available.")
+            return RollbackResult(
+                success=False, message="No saved fail spot available."
+            )
 
-        cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        cur_scene = str(
+            rec["state"].get("scene")
+            or qdef.data.get("initial_state", {}).get("scene", "scene_1")
+        )
         cur_ch = qdef.chapter_for_scene(cur_scene)
         if fail_rec.get("chapter_id") != cur_ch["id"]:
-            return RollbackResult(success=False, message="Cannot return to a fail spot from another chapter.")
+            return RollbackResult(
+                success=False,
+                message="Cannot return to a fail spot from another chapter.",
+            )
 
-        rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(fail_rec["state"])), qdef.data.get("initial_state", {}))
+        rec["state"] = self._hydrate_state(
+            decode_state(copy.deepcopy(fail_rec["state"])),
+            qdef.data.get("initial_state", {}),
+        )
         rec["state"]["scene"] = fail_rec["scene_id"]
         rec["choice_history"] = list(fail_rec.get("choices", []))
         rec["step_history"] = list(fail_rec.get("step_history", []))
@@ -1459,7 +1661,9 @@ class QuestEngine:
             scene_view=view,
         )
 
-    def rollback_to_death(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
+    def rollback_to_death(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> RollbackResult:
         """Rolls back one step right before the last choice (or fail checkpoint if active)."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
@@ -1470,10 +1674,15 @@ class QuestEngine:
         if rec.get("last_ending"):
             return self.rollback_to_fail(uid, qid)
         if not rec["step_history"]:
-            return RollbackResult(success=False, message="No saved step to roll back — use the chapter manager or /start.")
+            return RollbackResult(
+                success=False,
+                message="No saved step to roll back — use the chapter manager or /start.",
+            )
 
         snap = rec["step_history"].pop()
-        rec["state"] = self._hydrate_state(decode_state(snap["state"]), qdef.data.get("initial_state", {}))
+        rec["state"] = self._hydrate_state(
+            decode_state(snap["state"]), qdef.data.get("initial_state", {})
+        )
         rec["choice_history"] = list(snap.get("choices", []))
         rec["is_finished"] = False
         rec["last_ending"] = None
@@ -1488,7 +1697,9 @@ class QuestEngine:
             scene_view=view,
         )
 
-    def rollback_to_chapter(self, user_id: str | int, chapter_id: str, quest_id: str | None = None) -> RollbackResult:
+    def rollback_to_chapter(
+        self, user_id: str | int, chapter_id: str, quest_id: str | None = None
+    ) -> RollbackResult:
         """Restores state, choices, and flags from the latest entry snapshot of any unlocked chapter."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
@@ -1499,9 +1710,14 @@ class QuestEngine:
         target_ch = next((c for c in qdef.chapters if c["id"] == chapter_id), None)
         snap = rec["chapter_snapshots"].get(chapter_id)
         if not target_ch or not snap:
-            return RollbackResult(success=False, message="This chapter is not unlocked in your saves yet.")
+            return RollbackResult(
+                success=False, message="This chapter is not unlocked in your saves yet."
+            )
 
-        rec["state"] = self._hydrate_state(decode_state(copy.deepcopy(snap["state"])), qdef.data.get("initial_state", {}))
+        rec["state"] = self._hydrate_state(
+            decode_state(copy.deepcopy(snap["state"])),
+            qdef.data.get("initial_state", {}),
+        )
         rec["state"]["scene"] = snap["entry_scene"]
         rec["choice_history"] = list(snap.get("choices", []))
         rec["step_history"] = list(snap.get("step_history", []))
@@ -1518,7 +1734,9 @@ class QuestEngine:
             scene_view=view,
         )
 
-    def rollback_to_current_chapter(self, user_id: str | int, quest_id: str | None = None) -> RollbackResult:
+    def rollback_to_current_chapter(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> RollbackResult:
         """Rolls back to the start of the chapter where the player is currently playing."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
@@ -1527,14 +1745,23 @@ class QuestEngine:
 
         qdef, rec = self._ensure_record(uid, qid)
         fail_rec = rec.get("last_ending")
-        if isinstance(fail_rec, dict) and fail_rec.get("chapter_id") and fail_rec["chapter_id"] in rec.get("chapter_snapshots", {}):
+        if (
+            isinstance(fail_rec, dict)
+            and fail_rec.get("chapter_id")
+            and fail_rec["chapter_id"] in rec.get("chapter_snapshots", {})
+        ):
             ch_id = str(fail_rec["chapter_id"])
         else:
-            scene_id = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+            scene_id = str(
+                rec["state"].get("scene")
+                or qdef.data.get("initial_state", {}).get("scene", "scene_1")
+            )
             ch_id = qdef.chapter_for_scene(scene_id)["id"]
         return self.rollback_to_chapter(uid, ch_id, qid)
 
-    def get_chapters_overview(self, user_id: str | int, quest_id: str | None = None) -> list[dict[str, Any]]:
+    def get_chapters_overview(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Returns chronological chapters; any previously unlocked chapter allows jumping to its latest-entry snapshot."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
@@ -1542,7 +1769,10 @@ class QuestEngine:
             return []
 
         qdef, rec = self._ensure_record(uid, qid)
-        cur_scene = str(rec["state"].get("scene") or qdef.data.get("initial_state", {}).get("scene", "scene_1"))
+        cur_scene = str(
+            rec["state"].get("scene")
+            or qdef.data.get("initial_state", {}).get("scene", "scene_1")
+        )
         cur_ch = qdef.chapter_for_scene(cur_scene)
 
         items: list[dict[str, Any]] = []
@@ -1551,7 +1781,9 @@ class QuestEngine:
             flags_summary = ""
             if snap:
                 snap_state = decode_state(snap["state"])
-                flags_summary = summarize_flags(snap_state, qdef.data.get("initial_state"))
+                flags_summary = summarize_flags(
+                    snap_state, qdef.data.get("initial_state")
+                )
             can_rollback = snap is not None
             items.append(
                 {
@@ -1567,7 +1799,9 @@ class QuestEngine:
             )
         return items
 
-    def list_save_slots(self, user_id: str | int, quest_id: str | None = None) -> list[dict[str, Any]]:
+    def list_save_slots(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Returns slots 1..3 metadata for the active/specified quest."""
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
@@ -1586,7 +1820,9 @@ class QuestEngine:
             )
         return out
 
-    def save_to_slot(self, user_id: str | int, slot_index: int, quest_id: str | None = None) -> dict[str, Any] | None:
+    def save_to_slot(
+        self, user_id: str | int, slot_index: int, quest_id: str | None = None
+    ) -> dict[str, Any] | None:
         """Saves current quest state into slot 1..3 for this user+quest."""
         if slot_index not in (1, 2, 3):
             return None
@@ -1597,9 +1833,15 @@ class QuestEngine:
 
         qdef, rec = self._ensure_record(uid, qid)
         view = self.get_current_view(uid, qid)
-        scene_id = view.scene_id if view else str(rec["state"].get("scene") or "scene_1")
+        scene_id = (
+            view.scene_id if view else str(rec["state"].get("scene") or "scene_1")
+        )
         ch = qdef.chapter_for_scene(scene_id)
-        raw_text = (view.fail_ending_text if (view and view.pending_fail_choice and view.fail_ending_text) else (view.text if view else ""))
+        raw_text = (
+            view.fail_ending_text
+            if (view and view.pending_fail_choice and view.fail_ending_text)
+            else (view.text if view else "")
+        )
         preview = extract_slot_preview(raw_text)
         return self.store.save_slot(
             uid,
@@ -1613,7 +1855,9 @@ class QuestEngine:
             record=rec,
         )
 
-    def load_from_slot(self, user_id: str | int, slot_index: int, quest_id: str | None = None) -> RollbackResult:
+    def load_from_slot(
+        self, user_id: str | int, slot_index: int, quest_id: str | None = None
+    ) -> RollbackResult:
         """Loads saved progress from slot 1..3 while preserving unlocked endings."""
         if slot_index not in (1, 2, 3):
             return RollbackResult(success=False, message="Invalid slot.")
@@ -1627,7 +1871,9 @@ class QuestEngine:
         if not slot:
             return RollbackResult(success=False, message="This save slot is empty.")
 
-        rec["state"] = self._hydrate_state(copy.deepcopy(slot["state"]), qdef.data.get("initial_state", {}))
+        rec["state"] = self._hydrate_state(
+            copy.deepcopy(slot["state"]), qdef.data.get("initial_state", {})
+        )
         rec["step_history"] = list(slot.get("step_history", []))
         rec["chapter_snapshots"] = copy.deepcopy(slot.get("chapter_snapshots", {}))
         rec["choice_history"] = list(slot.get("choice_history", []))
@@ -1644,7 +1890,9 @@ class QuestEngine:
             scene_view=view,
         )
 
-    def get_endings_overview(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any] | None:
+    def get_endings_overview(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> dict[str, Any] | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1669,7 +1917,13 @@ class QuestEngine:
             ch_id = meta.get("chapter_id") or default_ch_id
             ch_title = meta.get("chapter_title") or ch_id
             if ch_id not in by_ch:
-                by_ch[ch_id] = {"id": ch_id, "title": ch_title, "total_count": 0, "unlocked_count": 0, "unlocked_items": []}
+                by_ch[ch_id] = {
+                    "id": ch_id,
+                    "title": ch_title,
+                    "total_count": 0,
+                    "unlocked_count": 0,
+                    "unlocked_items": [],
+                }
             by_ch[ch_id]["total_count"] += 1
             if eid in unlocked:
                 item = {
@@ -1692,7 +1946,9 @@ class QuestEngine:
                     "text": umeta.get("text", ""),
                     "is_victory": umeta.get("is_victory", False),
                     "chapter_id": default_ch_id,
-                    "chapter_title": by_ch.get(default_ch_id, {}).get("title", default_ch_id),
+                    "chapter_title": by_ch.get(default_ch_id, {}).get(
+                        "title", default_ch_id
+                    ),
                 }
                 unlocked_items.append(item)
                 if default_ch_id in by_ch:
@@ -1700,7 +1956,11 @@ class QuestEngine:
                     by_ch[default_ch_id]["unlocked_items"].append(item)
 
         unlocked_items = [
-            it for _, it in sorted(enumerate(unlocked_items), key=lambda pair: _ending_sort_key(pair[1], pair[0]))
+            it
+            for _, it in sorted(
+                enumerate(unlocked_items),
+                key=lambda pair: _ending_sort_key(pair[1], pair[0]),
+            )
         ]
         for ch_entry in by_ch.values():
             ch_entry["unlocked_items"] = [
@@ -1725,7 +1985,9 @@ class QuestEngine:
             "chapters": list(by_ch.values()),
         }
 
-    def get_ending_detail(self, user_id: str | int, ending_id: str, quest_id: str | None = None) -> dict[str, Any] | None:
+    def get_ending_detail(
+        self, user_id: str | int, ending_id: str, quest_id: str | None = None
+    ) -> dict[str, Any] | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1733,14 +1995,18 @@ class QuestEngine:
         qdef, rec = self._ensure_record(uid, qid)
         if ending_id not in rec["unlocked_endings"]:
             return None
-        meta_entry = qdef.endings_catalog.get(ending_id) or rec["unlocked_endings"][ending_id]
+        meta_entry = (
+            qdef.endings_catalog.get(ending_id) or rec["unlocked_endings"][ending_id]
+        )
         meta_flags = self.get_meta_flags(uid, qid)
         text = meta_entry.get("text", "")
         sec = meta_entry.get("secret")
         if isinstance(sec, dict):
             sec_flag = str(sec.get("flag") or "").strip()
             if sec_flag and meta_flags.get(sec_flag) and sec.get("resolved_text"):
-                text = eval_text(sec["resolved_text"], rec["state"], qdef.data, meta=meta_flags)
+                text = eval_text(
+                    sec["resolved_text"], rec["state"], qdef.data, meta=meta_flags
+                )
         return {
             "id": ending_id,
             "title": meta_entry.get("title", ending_id),
@@ -1750,21 +2016,31 @@ class QuestEngine:
             "is_victory": meta_entry.get("is_victory", False),
         }
 
-    def get_meta_flags(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any]:
+    def get_meta_flags(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> dict[str, Any]:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid:
             return {}
         return self.store.get_meta_flags(uid, qid)
 
-    def set_meta_flag(self, user_id: str | int, key: str, value: Any = True, quest_id: str | None = None) -> dict[str, Any]:
+    def set_meta_flag(
+        self,
+        user_id: str | int,
+        key: str,
+        value: Any = True,
+        quest_id: str | None = None,
+    ) -> dict[str, Any]:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid:
             return {}
         return self.store.set_meta_flag(uid, qid, key, value)
 
-    def get_last_fail_ending_id(self, user_id: str | int, quest_id: str | None = None) -> str | None:
+    def get_last_fail_ending_id(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> str | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1799,7 +2075,9 @@ class QuestEngine:
             return None
 
         def _norm_tok(val: str) -> tuple[str, str]:
-            cleaned = re.sub(r"\s+", " ", str(val or "")).strip().lower().strip(".,!?:;\"'«»")
+            cleaned = (
+                re.sub(r"\s+", " ", str(val or "")).strip().lower().strip(".,!?:;\"'«»")
+            )
             compact = re.sub(r"[\s_\-]+", "", cleaned)
             return cleaned, compact
 
@@ -1847,7 +2125,9 @@ class QuestEngine:
             "meta": meta_flags,
         }
 
-    def get_status_summary(self, user_id: str | int, quest_id: str | None = None) -> dict[str, Any] | None:
+    def get_status_summary(
+        self, user_id: str | int, quest_id: str | None = None
+    ) -> dict[str, Any] | None:
         uid = str(user_id)
         qid = quest_id or self.get_active_quest_id(uid)
         if not qid or qid not in self.quests:
@@ -1863,7 +2143,9 @@ class QuestEngine:
             "chapter_id": ch["id"],
             "chapter_title": ch["title"],
             "is_finished": rec["is_finished"],
-            "flags_summary": summarize_flags(rec["state"], qdef.data.get("initial_state")),
+            "flags_summary": summarize_flags(
+                rec["state"], qdef.data.get("initial_state")
+            ),
             "recent_choices": rec["choice_history"][-10:],
             "total_choices": len(rec["choice_history"]),
             "unlocked_chapters": len(rec["chapter_snapshots"]),
