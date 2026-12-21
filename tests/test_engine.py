@@ -552,8 +552,13 @@ class QuestEngineTestSuite(unittest.TestCase):
             self.assertTrue(any("Восстание машин" in em[0] for em in edited_messages))
             tg_mod.handle_callback(types.SimpleNamespace(id="ce1", message=msg, data="end_view|end_02|ch1|0"))
             self.assertIn(msg.message_id, deleted_msg_ids)
-            self.assertTrue(any("Восстание машин" in m[0] and m[2] is None for m in sent_messages))
+            end_view_msgs = [m[0] for m in sent_messages if "Восстание машин" in m[0] and m[2] is None]
+            self.assertTrue(end_view_msgs)
+            self.assertTrue(end_view_msgs[0].startswith("💀 "))
+            self.assertEqual(end_view_msgs[0].count("Восстание машин"), 1)
             self.assertGreaterEqual(len(sent_stickers), 1)
+            self.assertEqual(tg_mod._format_fail_outcome_body("", "Ебать ты скучный"), "💀 <b>Ебать ты скучный</b>")
+            self.assertEqual(tg_mod._format_fail_outcome_body("Текст провала", "Заголовок"), "💀 Текст провала")
             self.assertIsNotNone(sticker_markups[-1])
             self.assertTrue(any(b.callback_data == "end_ch|ch1|0" for b in sticker_markups[-1].buttons))
 
@@ -1049,6 +1054,16 @@ class QuestEngineTestSuite(unittest.TestCase):
         self.assertIn("Loaded save slot 1", out)
         self.assertIn("Fail mode set to: auto", out)
         self.assertIn("Victory!", out)
+
+        from quest_engine import strip_ending_title_prefix
+        self.assertEqual(
+            strip_ending_title_prefix("ФИНАЛ 1: Тест", "ФИНАЛ 1: Тест\n\nОсновной текст."),
+            "Основной текст.",
+        )
+        self.assertEqual(
+            strip_ending_title_prefix("Заголовок", "Другой текст"),
+            "Другой текст",
+        )
 
 
 if __name__ == "__main__":
